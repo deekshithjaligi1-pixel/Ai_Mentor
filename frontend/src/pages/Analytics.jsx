@@ -560,7 +560,7 @@ const Analytics = () => {
                 {t("analytics.total_study_time_label")}
               </div>
               <div className="text-xl font-bold text-[#ff6d34]">
-                {Math.round(totalStudyTime)} {t("analytics.hours_unit", { defaultValue: "hrs" })}
+                {formattedTotalStudyTime} {t("analytics.hours_unit", { defaultValue: "hrs" })}
               </div>
               <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">{rangeLabel}</div>
               {studyTimeChangeHours !== null && (

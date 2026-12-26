@@ -37,10 +37,7 @@ const useStudySessionTracker = () => {
    * A later interval or stop event can then retry the pending time.
    */
   const saveStudyTime = useCallback(async () => {
-    if (
-      requestInProgressRef.current ||
-      elapsedSecondsRef.current <= 0
-    ) {
+    if (requestInProgressRef.current || elapsedSecondsRef.current <= 0) {
       return;
     }
 
@@ -82,10 +79,7 @@ const useStudySessionTracker = () => {
    * Add time elapsed since the previous tracking checkpoint.
    */
   const accumulateTime = useCallback(() => {
-    if (
-      !isTrackingRef.current ||
-      lastStartTimeRef.current === null
-    ) {
+    if (!isTrackingRef.current || lastStartTimeRef.current === null) {
       return;
     }
 
@@ -169,4 +163,3 @@ const useStudySessionTracker = () => {
 };
 
 export default useStudySessionTracker;
-

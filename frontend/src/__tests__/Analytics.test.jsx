@@ -120,7 +120,7 @@ describe("Analytics study hours bug fix (Issue #404)", () => {
 
     it("does not incorrectly divide totalStudyTime by 60", () => {
       expect(analyticsSource).not.toContain("totalStudyTime / 60");
-      expect(analyticsSource).toContain("{Math.round(totalStudyTime)}");
+      expect(analyticsSource).toContain("{formattedTotalStudyTime}");
     });
   });
 
@@ -132,7 +132,7 @@ describe("Analytics study hours bug fix (Issue #404)", () => {
         </MemoryRouter>,
       );
       await waitFor(() => {
-        expect(screen.getByText(/11\s*hrs/i)).toBeDefined();
+        expect(screen.getByText(/10\.5\s*hrs/i)).toBeDefined();
       });
     });
 
@@ -239,7 +239,7 @@ describe("Analytics study hours bug fix (Issue #404)", () => {
         expect(screen.getByText("Total Study Time")).toBeDefined();
       });
 
-      expect(screen.getByText(/10\s*hrs/i)).toBeDefined();
+      expect(screen.getByText(/10\.0\s*hrs/i)).toBeDefined();
     });
 
     it("handles empty study sessions gracefully and displays 0 hrs", async () => {

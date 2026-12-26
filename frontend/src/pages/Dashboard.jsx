@@ -2,13 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import toast from "react-hot-toast";
-import ExportReportButton from "...";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
-import {
-  parseLessonCount,
-  selectEligibleAICourse,
-} from "../utils/courseEligibility";
+import { parseLessonCount, selectEligibleAICourse } from "../utils/courseEligibility";
 
 import {
   BookOpen,
@@ -42,10 +38,8 @@ import {
   calculateStudyStreaks,
 } from "../components/dashboard/learningActivityData";
 
-
 const BLUE_BUTTON =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-[#3867D6] px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:bg-[#315BC0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3867D6] focus-visible:ring-offset-2";
-
 
 const artworkFor = (title = "") => {
   const artwork = {
@@ -64,13 +58,9 @@ const artworkFor = (title = "") => {
   return artwork[title] || "/AI_Tutor_New_UI/Dashboard/logo.png";
 };
 
+const purchasedId = (entry) => entry?.id ?? entry?.courseId ?? entry?.course?.id;
 
-const purchasedId = (entry) =>
-  entry?.id ?? entry?.courseId ?? entry?.course?.id;
-
-const matchesCourse = (entry, id) =>
-  String(purchasedId(entry)) === String(id);
-
+const matchesCourse = (entry, id) => String(purchasedId(entry)) === String(id);
 
 const Dashboard = () => {
   const { user, fetchUserProfile } = useAuth();
@@ -84,14 +74,12 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [coursesLoadFailed, setCoursesLoadFailed] = useState(false);
 
-
   // Load dashboard data
-useEffect(() => {
-  if (!loading) {
-    window.dispatchEvent(new Event("app:initial-content-ready"));
-  }
-}, [loading]);
-
+  useEffect(() => {
+    if (!loading) {
+      window.dispatchEvent(new Event("app:initial-content-ready"));
+    }
+  }, [loading]);
 
   useEffect(() => {
     const load = async () => {
@@ -103,76 +91,42 @@ useEffect(() => {
           "Content-Type": "application/json",
         };
 
-        const [
-          coursesResult,
-          certificateResult,
-          analyticsResult,
-          statsResult,
-        ] = await Promise.allSettled([
-          apiFetch("/api/courses", { headers }),
-          apiFetch("/api/certificate/list", { headers }),
-          apiFetch("/api/analytics", { headers }),
-          apiFetch("/api/courses/stats/cards", { headers }),
-        ]);
+        const [coursesResult, certificateResult, analyticsResult, statsResult] =
+          await Promise.allSettled([
+            apiFetch("/api/courses", { headers }),
+            apiFetch("/api/certificate/list", { headers }),
+            apiFetch("/api/analytics", { headers }),
+            apiFetch("/api/courses/stats/cards", { headers }),
+          ]);
 
-
-        if (
-          coursesResult.status === "fulfilled" &&
-          coursesResult.value.ok
-        ) {
+        if (coursesResult.status === "fulfilled" && coursesResult.value.ok) {
           const courseData = await coursesResult.value.json();
 
-          setCourses(
-            Array.isArray(courseData) ? courseData : [],
-          );
+          setCourses(Array.isArray(courseData) ? courseData : []);
         } else {
           setCoursesLoadFailed(true);
         }
 
-
-        if (
-          certificateResult.status === "fulfilled" &&
-          certificateResult.value.ok
-        ) {
-          setCertificateData(
-            await certificateResult.value.json(),
-          );
+        if (certificateResult.status === "fulfilled" && certificateResult.value.ok) {
+          setCertificateData(await certificateResult.value.json());
         }
 
-
-        if (
-          analyticsResult.status === "fulfilled" &&
-          analyticsResult.value.ok
-        ) {
-          setAnalyticsData(
-            await analyticsResult.value.json(),
-          );
+        if (analyticsResult.status === "fulfilled" && analyticsResult.value.ok) {
+          setAnalyticsData(await analyticsResult.value.json());
         }
 
-
-        if (
-          statsResult.status === "fulfilled" &&
-          statsResult.value.ok
-        ) {
+        if (statsResult.status === "fulfilled" && statsResult.value.ok) {
           try {
             const stats = await statsResult.value.json();
             setStatsCardsData(stats);
           } catch (statsError) {
-            console.error(
-              "Error parsing dashboard stats:",
-              statsError,
-            );
+            console.error("Error parsing dashboard stats:", statsError);
           }
         }
-
       } catch (error) {
-        console.error(
-          "Error fetching dashboard data:",
-          error,
-        );
+        console.error("Error fetching dashboard data:", error);
 
         setCoursesLoadFailed(true);
-
       } finally {
         setLoading(false);
       }
@@ -181,88 +135,54 @@ useEffect(() => {
     load();
   }, []);
 
-
   // Verified study-session data from analytics API
   const studySessions = useMemo(
-    () =>
-      Array.isArray(analyticsData?.studySessions)
-        ? analyticsData.studySessions
-        : [],
+    () => (Array.isArray(analyticsData?.studySessions) ? analyticsData.studySessions : []),
     [analyticsData?.studySessions],
   );
 
-
   // Calculate daily activity from actual study sessions
-  const dailyActivity = useMemo(
-    () => getDailyActivity(studySessions),
-    [studySessions],
-  );
-
+  const dailyActivity = useMemo(() => getDailyActivity(studySessions), [studySessions]);
 
   // Calculate current and best streak from verified activity
-  const studyStreaks = useMemo(
-    () => calculateStudyStreaks(dailyActivity),
-    [dailyActivity],
-  );
-
+  const studyStreaks = useMemo(() => calculateStudyStreaks(dailyActivity), [dailyActivity]);
 
   const learningStreak = studyStreaks.currentStreak;
-
 
   // Resolve enrolled courses
   const enrolledCourses = useMemo(
     () =>
       courses
         .filter((course) =>
-          user?.purchasedCourses?.some((entry) =>
-            matchesCourse(entry, course.id),
-          ),
+          user?.purchasedCourses?.some((entry) => matchesCourse(entry, course.id)),
         )
         .map((course) => {
-          const purchase = user?.purchasedCourses?.find(
-            (entry) => matchesCourse(entry, course.id),
-          );
+          const purchase = user?.purchasedCourses?.find((entry) => matchesCourse(entry, course.id));
 
           const total = parseLessonCount(course);
 
-          const completed =
-            purchase?.progress?.completedLessons?.length || 0;
+          const completed = purchase?.progress?.completedLessons?.length || 0;
 
           return {
             ...course,
             purchase,
             total,
             completed,
-            progress:
-              total > 0
-                ? Math.min(
-                    100,
-                    Math.round((completed / total) * 100),
-                  )
-                : 0,
+            progress: total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0,
           };
         }),
     [courses, user?.purchasedCourses],
   );
 
-
   const inProgress = enrolledCourses.filter(
-    (course) =>
-      course.completed > 0 &&
-      course.completed < course.total,
+    (course) => course.completed > 0 && course.completed < course.total,
   );
-
 
   const completed = enrolledCourses.filter(
-    (course) =>
-      course.total > 0 &&
-      course.completed >= course.total,
+    (course) => course.total > 0 && course.completed >= course.total,
   );
 
-
-  const continueCourse =
-    inProgress[0] || enrolledCourses[0];
-
+  const continueCourse = inProgress[0] || enrolledCourses[0];
 
   const certificateCount =
     certificateData?.stats?.certificatesEarned ??
@@ -270,12 +190,8 @@ useEffect(() => {
     user?.analytics?.certificates ??
     0;
 
-
   const totalHours =
-    analyticsData?.totalHours ??
-    statsCardsData?.hoursLearned ??
-    user?.analytics?.totalHours;
-
+    analyticsData?.totalHours ?? statsCardsData?.hoursLearned ?? user?.analytics?.totalHours;
 
   // Weekly activity for existing dashboard components
   const weeklyActivity = useMemo(() => {
@@ -286,15 +202,7 @@ useEffect(() => {
       return user.analytics.weeklyActivity;
     }
 
-    const days = [
-      "Mon",
-      "Tue",
-      "Wed",
-      "Thu",
-      "Fri",
-      "Sat",
-      "Sun",
-    ];
+    const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
     const dayHoursMap = {
       Mon: 0,
@@ -306,88 +214,40 @@ useEffect(() => {
       Sun: 0,
     };
 
-
     const now = new Date();
 
     const startOfWeek = new Date(now);
 
     const day = startOfWeek.getDay();
 
-    const diff =
-      startOfWeek.getDate() -
-      day +
-      (day === 0 ? -6 : 1);
+    const diff = startOfWeek.getDate() - day + (day === 0 ? -6 : 1);
 
     startOfWeek.setDate(diff);
     startOfWeek.setHours(0, 0, 0, 0);
-
 
     studySessions.forEach((session) => {
       if (!session?.date) return;
 
       const sessionDate = new Date(session.date);
 
-      if (
-        Number.isNaN(sessionDate.getTime()) ||
-        sessionDate < startOfWeek
-      ) {
+      if (Number.isNaN(sessionDate.getTime()) || sessionDate < startOfWeek) {
         return;
       }
 
-      const dayName = sessionDate.toLocaleDateString(
-        "en-US",
-        { weekday: "short" },
-      );
+      const dayName = sessionDate.toLocaleDateString("en-US", { weekday: "short" });
 
       if (dayHoursMap[dayName] !== undefined) {
-        dayHoursMap[dayName] += Number(
-          session.hours || session.duration || 0,
-        );
+        dayHoursMap[dayName] += Number(session.hours || session.duration || 0);
       }
     });
 
-
     return days.map((dayName) => ({
       day: dayName,
-      hours: Number(
-        (dayHoursMap[dayName] || 0).toFixed(1),
-      ),
+      hours: Number((dayHoursMap[dayName] || 0).toFixed(1)),
     }));
+  }, [user?.analytics?.weeklyActivity, studySessions]);
 
-  }, [
-    user?.analytics?.weeklyActivity,
-    studySessions,
-  ]);
-
-
-  const weeklySummary = useMemo(() => {
-    if (user?.analytics?.weeklySummary) {
-      return user.analytics.weeklySummary;
-    }
-
-    const totalWeeklyHours = weeklyActivity.reduce(
-      (sum, day) =>
-        sum + Number(day.hours || 0),
-      0,
-    );
-
-    return {
-      hours: totalWeeklyHours,
-      changePercent: null,
-    };
-
-  }, [
-    user?.analytics?.weeklySummary,
-    weeklyActivity,
-  ]);
-
-
-  const upcomingSessions = Array.isArray(
-    user?.upcomingSessions,
-  )
-    ? user.upcomingSessions
-    : [];
-
+  const upcomingSessions = Array.isArray(user?.upcomingSessions) ? user.upcomingSessions : [];
 
   // Continue learning
   const handleContinue = () => {
@@ -400,63 +260,39 @@ useEffect(() => {
     }
   };
 
-
   // AI lesson generation banner action
   const handleGenerateAILesson = async () => {
     if (loading) {
-      toast(
-        "Courses are still loading. Please try again in a moment.",
-      );
+      toast("Courses are still loading. Please try again in a moment.");
       return;
     }
 
+    let targetCourse = selectEligibleAICourse(enrolledCourses);
 
-    let targetCourse =
-      selectEligibleAICourse(enrolledCourses);
-
-
-    if (
-      !targetCourse &&
-      enrolledCourses.length > 0
-    ) {
-      toast.error(
-        "No eligible lessons available in your enrolled courses.",
-      );
+    if (!targetCourse && enrolledCourses.length > 0) {
+      toast.error("No eligible lessons available in your enrolled courses.");
       return;
     }
 
-
-    if (
-      !targetCourse &&
-      enrolledCourses.length === 0
-    ) {
+    if (!targetCourse && enrolledCourses.length === 0) {
       try {
-        const response = await apiFetch(
-          "/api/courses/my-courses",
-        );
+        const response = await apiFetch("/api/courses/my-courses");
 
         if (!response || !response.ok) {
-          throw new Error(
-            `My courses API failed: ${response?.status}`,
-          );
+          throw new Error(`My courses API failed: ${response?.status}`);
         }
 
         const myEnrolled = await response.json();
 
-        if (
-          Array.isArray(myEnrolled) &&
-          myEnrolled.length > 0
-        ) {
+        if (Array.isArray(myEnrolled) && myEnrolled.length > 0) {
           const mapped = myEnrolled.map((course) => {
-            const purchase = user?.purchasedCourses?.find(
-              (entry) =>
-                matchesCourse(entry, course.id),
+            const purchase = user?.purchasedCourses?.find((entry) =>
+              matchesCourse(entry, course.id),
             );
 
             const total = parseLessonCount(course);
 
-            const completed =
-              purchase?.progress?.completedLessons?.length || 0;
+            const completed = purchase?.progress?.completedLessons?.length || 0;
 
             return {
               ...course,
@@ -465,41 +301,27 @@ useEffect(() => {
             };
           });
 
-          targetCourse =
-            selectEligibleAICourse(mapped);
+          targetCourse = selectEligibleAICourse(mapped);
 
           if (!targetCourse) {
-            toast.error(
-              "No eligible lessons available in your enrolled courses.",
-            );
+            toast.error("No eligible lessons available in your enrolled courses.");
             return;
           }
         }
-
       } catch (error) {
-        console.error(
-          "Error fetching enrolled courses:",
-          error,
-        );
+        console.error("Error fetching enrolled courses:", error);
 
-        toast.error(
-          "Couldn't load your courses. Please try again.",
-        );
+        toast.error("Couldn't load your courses. Please try again.");
 
         return;
       }
     }
 
-
     if (targetCourse?.id) {
-      navigate(
-        `/learning/${targetCourse.id}`,
-        { state: { openAIVoiceover: true } },
-      );
+      navigate(`/learning/${targetCourse.id}`, { state: { openAIVoiceover: true } });
 
       return;
     }
-
 
     if (courses.length > 0) {
       toast("Enroll in a course to try AI lessons.");
@@ -507,19 +329,12 @@ useEffect(() => {
       navigate("/courses", {
         state: { activeTab: "explore" },
       });
-
     } else if (coursesLoadFailed) {
-      toast.error(
-        "Couldn't load courses. Please try again.",
-      );
-
+      toast.error("Couldn't load courses. Please try again.");
     } else {
-      toast.error(
-        "No courses are available right now. Check back soon!",
-      );
+      toast.error("No courses are available right now. Check back soon!");
     }
   };
-
 
   // Enroll and preview course
   const enrollAndPreview = async (course) => {
@@ -529,54 +344,36 @@ useEffect(() => {
 
     try {
       if (Number(course.priceValue || 0) === 0) {
-        await apiFetch(
-          "/api/users/purchase-course",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${localStorage.getItem("token")}`,
-            },
-            body: JSON.stringify({
-              courseId: course.id,
-              courseTitle: course.title,
-            }),
+        await apiFetch("/api/users/purchase-course", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
           },
-        );
+          body: JSON.stringify({
+            courseId: course.id,
+            courseTitle: course.title,
+          }),
+        });
 
-        if (
-          typeof fetchUserProfile === "function"
-        ) {
+        if (typeof fetchUserProfile === "function") {
           await fetchUserProfile();
         }
 
-        window.dispatchEvent(
-          new Event("refreshCourses"),
-        );
+        window.dispatchEvent(new Event("refreshCourses"));
       }
 
       navigate(`/course-preview/${course.id}`);
-
     } catch (error) {
-      console.error(
-        "Enroll and preview error:",
-        error,
-      );
+      console.error("Enroll and preview error:", error);
 
       navigate(`/course-preview/${course.id}`);
     }
   };
 
-
   if (loading) {
-    return (
-      <LoadingSpinner
-        variant="inline"
-        label="Loading dashboard..."
-      />
-    );
+    return <LoadingSpinner variant="inline" label="Loading dashboard..." />;
   }
-
 
   const statCards = [
     {
@@ -598,23 +395,15 @@ useEffect(() => {
       tone: "violet",
     },
     {
-      label:
-        totalHours == null
-          ? "Hours not recorded"
-          : "Hours spent",
-      value:
-        totalHours == null
-          ? "—"
-          : `${totalHours}h`,
+      label: totalHours == null ? "Hours not recorded" : "Hours spent",
+      value: totalHours == null ? "—" : `${totalHours}h`,
       icon: Clock3,
       tone: "amber",
     },
   ];
 
-
   return (
     <main className="dashboard-content-scroll h-full min-h-0 flex-1 overflow-x-hidden overflow-y-scroll bg-canvas-alt px-4 pb-24 pt-5 sm:px-5 lg:px-6">
-
       <Helmet>
         <title>Dashboard | UptoSkills</title>
 
@@ -624,15 +413,9 @@ useEffect(() => {
         />
       </Helmet>
 
-
-      <Preferences
-        key={localStorage.getItem("token")}
-        mode="modal"
-      />
-
+      <Preferences key={localStorage.getItem("token")} mode="modal" />
 
       <div className="dashboard-content-inner mx-auto max-w-[1500px] space-y-6">
-
         <DashboardHero
           name={user?.name || "User"}
           streak={learningStreak}
@@ -640,46 +423,29 @@ useEffect(() => {
           actionLabel="View My Courses"
         />
 
+        {/* Learning summary */}
 
+        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Learning summary">
+          {statCards.map(({ label, value, icon, tone }) => (
+            <article
+              key={label}
+              className="dashboard-summary-card rounded-2xl border border-border bg-card p-4 shadow-sm"
+            >
+              <div className={`dashboard-summary-icon dashboard-summary-icon--${tone}`}>
+                {React.createElement(icon, {
+                  className: "h-5 w-5",
+                })}
+              </div>
 
-        {/* Learning summary */} 
-        
-        <section
-          className="grid grid-cols-2 gap-3 xl:grid-cols-4"
-          aria-label="Learning summary"
-        >
-          {statCards.map(
-            ({ label, value, icon, tone }) => (
-              <article
-                key={label}
-                className="dashboard-summary-card rounded-2xl border border-border bg-card p-4 shadow-sm"
-              >
-                <div
-                  className={`dashboard-summary-icon dashboard-summary-icon--${tone}`}
-                >
-                  {React.createElement(icon, {
-                    className: "h-5 w-5",
-                  })}
-                </div>
+              <p className="mt-4 text-3xl font-extrabold tracking-tight text-main">{value}</p>
 
-                <p className="mt-4 text-3xl font-extrabold tracking-tight text-main">
-                  {value}
-                </p>
-
-                <p className="mt-1 text-sm font-semibold text-muted">
-                  {label}
-                </p>
-              </article>
-            ),
-          )}
+              <p className="mt-1 text-sm font-semibold text-muted">{label}</p>
+            </article>
+          ))}
         </section>
 
-
         {/* AI Generated Lessons promo */}
-        <AILessonBanner
-          onGenerate={handleGenerateAILesson}
-        />
-
+        <AILessonBanner onGenerate={handleGenerateAILesson} />
 
         <ContinueLearningCard
           course={continueCourse}
@@ -693,45 +459,29 @@ useEffect(() => {
           buttonClass={BLUE_BUTTON}
         />
 
-
         {/* Learning activity and dashboard widgets */}
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]">
-
           <div className="flex flex-col gap-6">
-
             {/* Monthly learning activity calendar */}
-            <LearningActivityCard
-              data={studySessions}
-            />
-
+            <LearningActivityCard data={studySessions} />
 
             <div className="grid flex-1 gap-6 md:grid-cols-2">
-
               <TodaysLearningPlan
                 continueCourse={continueCourse}
                 weeklyActivity={weeklyActivity}
                 streak={learningStreak}
               />
 
-              <MeetAiMentorCard
-                continueCourse={continueCourse}
-              />
-
+              <MeetAiMentorCard continueCourse={continueCourse} />
             </div>
           </div>
 
-
           <div className="flex flex-col gap-6">
-
-            <UpcomingLiveSession
-              sessions={upcomingSessions}
-            />
+            <UpcomingLiveSession sessions={upcomingSessions} />
 
             <QuickActions />
-
           </div>
         </div>
-
 
         {/* Recent activity */}
         <RecentActivityCard
@@ -741,82 +491,63 @@ useEffect(() => {
           certificateData={certificateData}
         />
 
-
         {/* Discover popular courses */}
         <section>
-
           <div className="mb-4 flex items-center justify-between gap-4">
-
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#3867D6]">
                 Discover
               </p>
 
-              <h2 className="mt-1 text-xl font-extrabold text-main">
-                Popular courses
-              </h2>
+              <h2 className="mt-1 text-xl font-extrabold text-main">Popular courses</h2>
             </div>
 
-
             <div className="flex gap-2">
-
               <button
                 type="button"
                 aria-label="Previous courses"
                 onClick={() =>
-                  document
-                    .getElementById("dashboardCourseSlider")
-                    ?.scrollBy({
-                      left: -360,
-                      behavior: "smooth",
-                    })
+                  document.getElementById("dashboardCourseSlider")?.scrollBy({
+                    left: -360,
+                    behavior: "smooth",
+                  })
                 }
                 className="dashboard-icon-button"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
 
-
               <button
                 type="button"
                 aria-label="Next courses"
                 onClick={() =>
-                  document
-                    .getElementById("dashboardCourseSlider")
-                    ?.scrollBy({
-                      left: 360,
-                      behavior: "smooth",
-                    })
+                  document.getElementById("dashboardCourseSlider")?.scrollBy({
+                    left: 360,
+                    behavior: "smooth",
+                  })
                 }
                 className="dashboard-icon-button"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
-
             </div>
           </div>
-
 
           <div
             id="dashboardCourseSlider"
             className="dashboard-course-slider scrollbar-hide flex snap-x gap-5 overflow-x-auto pb-4"
           >
-
             {courses.slice(0, 10).map((course) => {
-              const enrolled =
-                user?.purchasedCourses?.some(
-                  (entry) =>
-                    matchesCourse(entry, course.id),
-                );
+              const enrolled = user?.purchasedCourses?.some((entry) =>
+                matchesCourse(entry, course.id),
+              );
 
               return (
                 <article
                   key={course.id}
                   className="dashboard-course-card group w-[300px] flex-none snap-start overflow-hidden rounded-2xl border border-border bg-card shadow-sm sm:w-[330px]"
                 >
-
                   <div className="course-artwork-shell relative aspect-[16/9] overflow-hidden">
-
                     <img
                       src={artworkFor(course.title)}
                       alt={course.title}
@@ -824,170 +555,107 @@ useEffect(() => {
                     />
 
                     <div className="absolute bottom-3 right-3">
-                      <CourseCardMeta
-                        courseId={course.id}
-                      />
+                      <CourseCardMeta courseId={course.id} />
                     </div>
-
                   </div>
 
-
                   <div className="p-5">
-
-                    <h3 className="line-clamp-2 font-extrabold text-main">
-                      {course.title}
-                    </h3>
+                    <h3 className="line-clamp-2 font-extrabold text-main">{course.title}</h3>
 
                     <p className="mt-2 text-sm text-muted">
-                      {course.lessons || "Lessons available"}{" "}
-                      · {course.level || "All levels"}
+                      {course.lessons || "Lessons available"} · {course.level || "All levels"}
                     </p>
 
-
                     <div className="mt-5 flex items-center justify-between gap-3">
-
                       <span
                         className={`font-extrabold ${
-                          Number(course.priceValue || 0) === 0
-                            ? "text-emerald-500"
-                            : "text-main"
+                          Number(course.priceValue || 0) === 0 ? "text-emerald-500" : "text-main"
                         }`}
                       >
-                        {Number(course.priceValue || 0) === 0
-                          ? "Free"
-                          : `₹${course.priceValue}`}
+                        {Number(course.priceValue || 0) === 0 ? "Free" : `₹${course.priceValue}`}
                       </span>
-
 
                       <button
                         type="button"
                         onClick={() =>
-                          enrolled
-                            ? navigate(`/learning/${course.id}`)
-                            : enrollAndPreview(course)
+                          enrolled ? navigate(`/learning/${course.id}`) : enrollAndPreview(course)
                         }
                         className={BLUE_BUTTON}
                       >
-                        {enrolled
-                          ? "Open course"
-                          : "View course"}
+                        {enrolled ? "Open course" : "View course"}
                       </button>
-
                     </div>
                   </div>
                 </article>
               );
             })}
-
           </div>
         </section>
 
-
         {/* Course progress */}
         <section className="rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6">
-
           <div className="mb-5 flex items-center justify-between gap-4">
-
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#3867D6]">
                 Your library
               </p>
 
-              <h2 className="mt-1 text-xl font-extrabold text-main">
-                Course progress
-              </h2>
+              <h2 className="mt-1 text-xl font-extrabold text-main">Course progress</h2>
             </div>
 
-
-            <Link
-              to="/courses"
-              className="text-sm font-bold text-[#3867D6]"
-            >
+            <Link to="/courses" className="text-sm font-bold text-[#3867D6]">
               View all →
             </Link>
-
           </div>
 
-
           {enrolledCourses.length ? (
-
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-
               {enrolledCourses.slice(0, 3).map((course) => (
-
                 <Link
                   key={course.id}
                   to={`/learning/${course.id}`}
                   className="group rounded-2xl border border-border bg-canvas-alt p-4 transition hover:-translate-y-0.5 hover:border-[#3867D6]/40"
                 >
-
                   <div className="flex items-center gap-4">
-
                     <img
                       src={artworkFor(course.title)}
                       alt=""
                       className="h-16 w-16 rounded-xl object-cover"
                     />
 
-
                     <div className="min-w-0 flex-1">
-
-                      <h3 className="truncate font-extrabold text-main">
-                        {course.title}
-                      </h3>
+                      <h3 className="truncate font-extrabold text-main">{course.title}</h3>
 
                       <p className="mt-1 text-xs text-muted">
                         {course.completed}/{course.total || 0} lessons
                       </p>
-
                     </div>
 
-
                     <BookOpen className="h-5 w-5 text-[#3867D6]" />
-
                   </div>
 
-
                   <div className="mt-4 h-2 overflow-hidden rounded-full bg-border">
-
                     <div
                       className="h-full rounded-full bg-[#3867D6]"
                       style={{
                         width: `${course.progress}%`,
                       }}
                     />
-
                   </div>
-
                 </Link>
-
               ))}
-
             </div>
-
           ) : (
-
-            <p className="text-sm text-muted">
-              Enrolled courses will appear here.
-            </p>
-
+            <p className="text-sm text-muted">Enrolled courses will appear here.</p>
           )}
-
         </section>
 
-
         <RecommendedForYou />
-
       </div>
 
-
       <FloatingAssistant />
-
     </main>
   );
 };
 
-
 export default Dashboard;
-
-

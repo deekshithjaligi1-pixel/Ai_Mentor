@@ -3,8 +3,7 @@ import CaptionsGlyph from "./CaptionsGlyph";
 import GenerationFailure from "./GenerationFailure";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import useStudySessionTracker from "../hooks/studySessionTracker";
-import usePlaybackUrl from "../hooks/usePlaybackUrl";
+import useStudySessionTracker from "../../hooks/studySessionTracker";
 import {
   Play,
   Pause,
@@ -337,6 +336,7 @@ export default function VideoPlayer({
           }
 
           // Count study time only while the video is actually playing.
+          updateMedia({ buffering: false, failed: false });
           startTracking();
           onPlaybackChange?.(true);
         }}
@@ -356,11 +356,7 @@ export default function VideoPlayer({
           stopTracking();
           updateMedia({ buffering: true });
         }}
-        onCanPlay={() => updateMedia({ buffering: false })}
-        onLoadedData={() => updateMedia({ buffering: false })}
-        onWaiting={() => updateMedia({ buffering: true })}
         onCanPlay={() => updateMedia({ buffering: false, failed: false })}
-        onPlaying={() => updateMedia({ buffering: false, failed: false })}
         onLoadedData={() => updateMedia({ buffering: false, failed: false })}
         onError={() => {
           stopTracking();
@@ -424,9 +420,6 @@ export default function VideoPlayer({
               });
 
               if (retry) return retry();
-
-              if (retry) return retry();
-              updateMedia({ failed: false, buffering: true });
               videoRef.current?.load();
             }}
           >
@@ -442,7 +435,6 @@ export default function VideoPlayer({
             aria-hidden="true"
             size={25}
           />
-
           <p>
             {t(
               generating
@@ -450,9 +442,6 @@ export default function VideoPlayer({
                 : "learning.player.loading_video",
             )}
           </p>
-
-          <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" size={25} />
-          <p>{t(generating ? "learning.workspace.generating" : "learning.player.loading_video")}</p>
           {generating && (
             <ol className="lw-generation-steps">
               {[
@@ -595,9 +584,6 @@ export default function VideoPlayer({
                 />
               </div>
 
-              <span className="lw-player-time">
-                {formatTime(currentTime)}{" "}
-                <span>/ {formatTime(duration)}</span>
               <span
                 className="lw-player-time"
                 aria-label={t("learning.player.time", "Playback time")}
@@ -642,19 +628,6 @@ export default function VideoPlayer({
                 },
               )}
 
-              {control(
-                t(
-                  isFullscreen
-                    ? "learning.workspace.exit_fullscreen"
-                    : "learning.workspace.fullscreen",
-                ),
-                toggleFullscreen,
-                isFullscreen ? (
-                  <Minimize size={19} />
-                ) : (
-                  <Maximize size={19} />
-                ),
-              )}
               {canFullscreen &&
                 control(
                   t(

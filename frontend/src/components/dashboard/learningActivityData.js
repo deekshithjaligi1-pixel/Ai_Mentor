@@ -101,10 +101,7 @@ export const calculateStudyStreaks = (activity, today = new Date()) => {
   dates.forEach((key) => {
     const date = new Date(`${key}T00:00:00`);
 
-    if (
-      previousDate &&
-      date.getTime() - previousDate.getTime() === DAY_MS
-    ) {
+    if (previousDate && date.getTime() - previousDate.getTime() === DAY_MS) {
       runningStreak += 1;
     } else {
       runningStreak = 1;
@@ -154,4 +151,3 @@ export const getCalendarDays = (year, month) => {
     ...Array.from({ length: daysInMonth }, (_, index) => index + 1),
   ];
 };
-

@@ -1,10 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Flame,
-  CalendarDays,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Flame, CalendarDays } from "lucide-react";
 
 import {
   getDailyActivity,
@@ -22,22 +17,12 @@ const LearningActivityCard = ({ data = [] }) => {
     new Date(today.getFullYear(), today.getMonth(), 1),
   );
 
-  const dailyActivity = useMemo(
-    () => getDailyActivity(data),
-    [data],
-  );
+  const dailyActivity = useMemo(() => getDailyActivity(data), [data]);
 
-  const streaks = useMemo(
-    () => calculateStudyStreaks(dailyActivity),
-    [dailyActivity],
-  );
+  const streaks = useMemo(() => calculateStudyStreaks(dailyActivity), [dailyActivity]);
 
   const calendarDays = useMemo(
-    () =>
-      getCalendarDays(
-        currentMonth.getFullYear(),
-        currentMonth.getMonth(),
-      ),
+    () => getCalendarDays(currentMonth.getFullYear(), currentMonth.getMonth()),
     [currentMonth],
   );
 
@@ -50,31 +35,14 @@ const LearningActivityCard = ({ data = [] }) => {
 
   const totalStudyDays = Object.keys(dailyActivity).length;
 
-  const totalHours = Object.values(dailyActivity).reduce(
-    (total, hours) => total + hours,
-    0,
-  );
+  const totalHours = Object.values(dailyActivity).reduce((total, hours) => total + hours, 0);
 
   const previousMonth = () => {
-    setCurrentMonth(
-      (previous) =>
-        new Date(
-          previous.getFullYear(),
-          previous.getMonth() - 1,
-          1,
-        ),
-    );
+    setCurrentMonth((previous) => new Date(previous.getFullYear(), previous.getMonth() - 1, 1));
   };
 
   const nextMonth = () => {
-    setCurrentMonth(
-      (previous) =>
-        new Date(
-          previous.getFullYear(),
-          previous.getMonth() + 1,
-          1,
-        ),
-    );
+    setCurrentMonth((previous) => new Date(previous.getFullYear(), previous.getMonth() + 1, 1));
   };
 
   const getActivityLevel = (hours) => {
@@ -139,9 +107,7 @@ const LearningActivityCard = ({ data = [] }) => {
           <div className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
             <Flame className="h-5 w-5" />
 
-            <span className="text-sm font-medium">
-              Current streak
-            </span>
+            <span className="text-sm font-medium">Current streak</span>
           </div>
 
           <p
@@ -156,9 +122,7 @@ const LearningActivityCard = ({ data = [] }) => {
           <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400">
             <Flame className="h-5 w-5" />
 
-            <span className="text-sm font-medium">
-              Best streak
-            </span>
+            <span className="text-sm font-medium">Best streak</span>
           </div>
 
           <p
@@ -176,8 +140,7 @@ const LearningActivityCard = ({ data = [] }) => {
         aria-live="polite"
         data-testid="activity-summary"
       >
-        You studied on {totalStudyDays} recorded{" "}
-        {totalStudyDays === 1 ? "day" : "days"}, with{" "}
+        You studied on {totalStudyDays} recorded {totalStudyDays === 1 ? "day" : "days"}, with{" "}
         {totalHours.toFixed(1)} total study hours.
       </div>
 
@@ -215,8 +178,7 @@ const LearningActivityCard = ({ data = [] }) => {
           className="mb-4 rounded-lg bg-gray-50 p-4 text-center text-sm text-gray-600 dark:bg-gray-700 dark:text-gray-300"
           data-testid="learning-activity-empty"
         >
-          No study activity has been recorded yet.
-          Start learning to build your activity history.
+          No study activity has been recorded yet. Start learning to build your activity history.
         </div>
       )}
 
@@ -240,21 +202,11 @@ const LearningActivityCard = ({ data = [] }) => {
       >
         {calendarDays.map((day, index) => {
           if (day === null) {
-            return (
-              <div
-                key={`empty-${index}`}
-                aria-hidden="true"
-                className="aspect-square"
-              />
-            );
+            return <div key={`empty-${index}`} aria-hidden="true" className="aspect-square" />;
           }
 
           const dateKey = formatDateKey(
-            new Date(
-              currentMonth.getFullYear(),
-              currentMonth.getMonth(),
-              day,
-            ),
+            new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day),
           );
 
           const hours = dailyActivity[dateKey] || 0;
@@ -264,13 +216,9 @@ const LearningActivityCard = ({ data = [] }) => {
           return (
             <div
               key={dateKey}
-              className={`flex aspect-square flex-col items-center justify-center rounded-lg border text-xs ${
-                getActivityClass(level)
-              } ${
-                isToday
-                  ? "border-orange-500 ring-2 ring-orange-300"
-                  : "border-transparent"
-              }`}
+              className={`flex aspect-square flex-col items-center justify-center rounded-lg border text-xs ${getActivityClass(
+                level,
+              )} ${isToday ? "border-orange-500 ring-2 ring-orange-300" : "border-transparent"}`}
               role="img"
               aria-label={getAccessibleDescription(dateKey, hours)}
               title={getAccessibleDescription(dateKey, hours)}
