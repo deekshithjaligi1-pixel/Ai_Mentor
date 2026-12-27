@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
 def import_config(monkeypatch):
     for key in (
         "GEMINI_API_KEY",
+        "AI_SERVICE_KEY",
         "GEMINI_MODEL",
         "GEMINI_EXPLAIN_MODEL",
         "GROQ_API_KEY",
@@ -33,6 +34,24 @@ def test_config_imports_without_external_credentials(monkeypatch):
     assert not config.GEMINI_API_KEY
     assert not config.GROQ_API_KEY
     assert config.LLM_TIMEOUT_SECONDS == 60
+    # Verifies avatar video download size defaults to 100 MB when not overridden
+    assert config.MAX_AVATAR_DOWNLOAD_BYTES == 100 * 1024 * 1024
+
+
+# Verify that a custom MAX_AVATAR_DOWNLOAD_BYTES env variable is properly parsed
+def test_config_custom_avatar_download_limit(monkeypatch):
+    monkeypatch.setenv("MAX_AVATAR_DOWNLOAD_BYTES", "52428800")
+    config = import_config(monkeypatch)
+    assert config.MAX_AVATAR_DOWNLOAD_BYTES == 52428800
+
+
+# Verify that validate_config() raises a ValueError if MAX_AVATAR_DOWNLOAD_BYTES is <= 0
+def test_validate_config_rejects_non_positive_avatar_download_limit(monkeypatch):
+    monkeypatch.setenv("MAX_AVATAR_DOWNLOAD_BYTES", "0")
+    config = import_config(monkeypatch)
+    config.GEMINI_API_KEY = "test"
+    with pytest.raises(ValueError, match="MAX_AVATAR_DOWNLOAD_BYTES"):
+        config.validate_config()
 
 
 def test_config_custom_llm_timeout(monkeypatch):
@@ -56,9 +75,7 @@ def test_get_model_config_accepts_custom_environment_value(monkeypatch):
 
 
 @pytest.mark.parametrize("value", ["", "   ", "\t"])
-def test_get_model_config_uses_default_for_empty_or_whitespace_values(
-    monkeypatch, value
-):
+def test_get_model_config_uses_default_for_empty_or_whitespace_values(monkeypatch, value):
     config = import_config(monkeypatch)
     monkeypatch.setenv("TEST_MODEL", value)
 
@@ -129,6 +146,7 @@ def test_rag_disabled_ignores_invalid_values(monkeypatch):
 def test_rag_valid_when_enabled(monkeypatch):
     monkeypatch.setenv("RAG_ENABLED", "true")
     config = import_config(monkeypatch)
+    config.AI_SERVICE_KEY = "test-service-key"
     config.GEMINI_API_KEY = "test"
     assert config.validate_config() is None
 
@@ -159,6 +177,36 @@ def test_rag_validation_rules(monkeypatch, env_vars, expected_match):
     for key, val in env_vars.items():
         monkeypatch.setenv(key, val)
     config = import_config(monkeypatch)
+    config.AI_SERVICE_KEY = "test-service-key"
     config.GEMINI_API_KEY = "test"
     with pytest.raises(ValueError, match=expected_match):
         config.validate_config()
+
+
+@pytest.mark.parametrize(
+    "service_key",
+    [
+        "",
+        "   ",
+        "your_internal_ai_service_key",
+        "YOUR_INTERNAL_AI_SERVICE_KEY",
+    ],
+)
+def test_rag_rejects_missing_or_placeholder_service_key(monkeypatch, service_key):
+    monkeypatch.setenv("RAG_ENABLED", "true")
+    config = import_config(monkeypatch)
+    config.AI_SERVICE_KEY = service_key
+    config.GEMINI_API_KEY = "test"
+
+    with pytest.raises(ValueError, match="AI_SERVICE_KEY"):
+        config.validate_config()
+
+
+def test_rag_accepts_configured_service_key(monkeypatch):
+    monkeypatch.setenv("RAG_ENABLED", "true")
+
+    config = import_config(monkeypatch)
+    config.AI_SERVICE_KEY = "test-service-key"
+    config.GEMINI_API_KEY = "test"
+
+    assert config.validate_config() is None

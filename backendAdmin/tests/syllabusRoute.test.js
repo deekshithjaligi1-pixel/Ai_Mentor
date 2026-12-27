@@ -1,3 +1,4 @@
+import "../../shared/server/prime-test-token.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, afterEach, before, mock, test } from "node:test";
@@ -115,10 +116,13 @@ const request = (path, { auth = true } = {}) =>
     req.end();
   });
 
-const installAuthenticatedModels = () => {
+const installAuthenticatedModels = ({ moduleLookup = async () => null } = {}) => {
   mock.method(Admin, "findByPk", async () => admin);
   mock.method(Course, "findByPk", async () => course);
-  mock.method(sequelize, "transaction", async (callback) => callback({ id: "tx" }));
+  mock.method(sequelize, "transaction", async (callback) =>
+    callback({ id: "tx", LOCK: { UPDATE: "UPDATE" } }),
+  );
+  mock.method(Module, "findOne", moduleLookup);
   mock.method(Module, "create", async () => ({ id: 31 }));
   mock.method(Lesson, "create", async () => ({}));
 };
@@ -186,9 +190,54 @@ test("returns 404 when the requested course does not exist", async () => {
   assert.equal(providerFetch.mock.calls.length, 0);
 });
 
+test("returns 409 before generation when a syllabus already exists", async () => {
+  installAuthenticatedModels({ moduleLookup: async () => ({ id: 31 }) });
+  const providerFetch = mock.method(globalThis, "fetch", async () => {
+    throw new Error("provider must not be called");
+  });
+
+  const result = await request("/api/admin/courses/12/generate-syllabus");
+
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, "SYLLABUS_EXISTS");
+  assert.equal(result.body.message, "A syllabus already exists for this course");
+  assert.equal(providerFetch.mock.calls.length, 0);
+  assert.equal(sequelize.transaction.mock.calls.length, 0);
+  assertListenersRemoved(audits.at(-1));
+});
+
+test("returns 409 when another request creates the syllabus during generation", async () => {
+  let lookupCount = 0;
+  installAuthenticatedModels({
+    moduleLookup: async () => {
+      lookupCount += 1;
+      return lookupCount === 1 ? null : { id: 31 };
+    },
+  });
+  mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(JSON.stringify(syllabus), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
+
+  const result = await request("/api/admin/courses/12/generate-syllabus");
+
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, "SYLLABUS_EXISTS");
+  assert.equal(lookupCount, 2);
+  assert.equal(Module.create.mock.calls.length, 0);
+  assert.equal(Lesson.create.mock.calls.length, 0);
+  assertListenersRemoved(audits.at(-1));
+});
+
 test("generates and persists a valid syllabus using the shared credential and transaction", async () => {
   installAuthenticatedModels();
   const providerFetch = mock.method(globalThis, "fetch", async (_url, options) => {
+    assert.equal(options.headers.Authorization, "Bearer fixture-token");
     assert.equal(options.headers["x-service-key"], "route-test-credential");
     assert.equal(options.headers["Content-Type"], "application/json");
     return new Response(JSON.stringify(syllabus), {

@@ -111,7 +111,7 @@ export default function CourseStatusDropdown({
     ? createPortal(
         <div
           ref={menuRef}
-          className="fixed z-[9999] w-52 bg-card border border-border rounded-xl shadow-2xl overflow-hidden"
+          className="fixed z-[9999] w-52 bg-card border border-border rounded-card shadow-lg overflow-hidden"
           style={{
             top: `${menuPos.top}px`,
             left: `${menuPos.left}px`,

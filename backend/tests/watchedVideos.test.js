@@ -85,3 +85,40 @@ test("watched-video course options contain unique IDs and human-readable titles"
   ]);
   assert.ok(response.body.videos.every((video) => typeof video.course === "string"));
 });
+
+test("watched-video completion total agrees with per-row status across boundaries", async () => {
+  const response = await runHandler([
+    {
+      courseId: 1,
+      courseTitle: "Boundaries",
+      progress: {
+        lessonData: {
+          belowThreshold: buildLesson(100, { progressPercent: 79.9, status: undefined }),
+          atThreshold: buildLesson(200, { progressPercent: 80, status: undefined }),
+          staleInProgress: buildLesson(300, { progressPercent: 85, status: "in-progress" }),
+          explicitComplete: buildLesson(50, { progressPercent: 30, status: "completed" }),
+          belowHalf: buildLesson(60, { progressPercent: 40, status: undefined }),
+        },
+      },
+    },
+  ]);
+
+  assert.equal(response.statusCode, 200);
+  const byId = Object.fromEntries(response.body.videos.map((v) => [v.lessonId, v]));
+  assert.equal(byId.belowThreshold.status, "in-progress");
+  assert.equal(byId.atThreshold.status, "completed");
+  assert.equal(byId.staleInProgress.status, "completed");
+  assert.equal(byId.explicitComplete.status, "completed");
+  assert.equal(byId.belowHalf.status, "in-progress");
+
+  const completedRows = response.body.videos.filter((v) => v.status === "completed").length;
+  assert.equal(completedRows, 3);
+  assert.equal(response.body.metrics.videosCompleted, completedRows);
+});
+
+test("watched-video handles empty watch history with zero completed videos", async () => {
+  const response = await runHandler([]);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body.videos, []);
+  assert.equal(response.body.metrics.videosCompleted, 0);
+});

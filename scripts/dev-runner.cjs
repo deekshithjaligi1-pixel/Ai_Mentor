@@ -1,6 +1,6 @@
 const { spawn } = require("node:child_process");
-const http = require("node:http");
-const { isAbsolute, resolve } = require("node:path");
+const { python } = require("./python.cjs");
+const { checkHealth } = require("./health.cjs");
 
 const npmCli = process.env.npm_execpath;
 if (!npmCli) {
@@ -42,16 +42,15 @@ const services = {
     label: "API",
     folder: "backend",
     url: "http://localhost:5000",
-    health: "http://localhost:5000/health",
-    ready: "[READY] Backend:",
+    health: "http://localhost:5000/health/ready",
     color: C.cyan,
   },
   userWeb: {
     group: "USER APPLICATION",
     label: "WEB",
     folder: "frontend",
+    backend: "userApi",
     url: "http://localhost:5173",
-    ready: "[READY] Frontend:",
     color: C.magenta,
   },
   adminApi: {
@@ -59,29 +58,44 @@ const services = {
     label: "API",
     folder: "backendAdmin",
     url: "http://localhost:5001",
-    health: "http://localhost:5001/health",
-    ready: "[READY] Admin backend:",
+    health: "http://localhost:5001/health/ready",
     color: C.blue,
   },
   adminWeb: {
     group: "ADMIN APPLICATION",
     label: "WEB",
     folder: "frontendAdmin",
+    backend: "adminApi",
     url: "http://localhost:5174",
-    ready: "[READY] Admin frontend:",
     color: C.yellow,
   },
   aiApi: {
     group: "AI SERVICE",
     label: "API",
-    folder: "ai_service/backend",
+    folder: "ai_service",
     url: "http://127.0.0.1:8000",
     health: "http://127.0.0.1:8000/",
-    ready: "Application startup complete.",
     color: C.green,
     command: "python",
   },
 };
+const portOverrides = {
+  userApi: process.env.BACKEND_PORT,
+  adminApi: process.env.ADMIN_API_PORT,
+  userWeb: process.env.FRONTEND_PORT,
+  adminWeb: process.env.ADMIN_WEB_PORT,
+  aiApi: process.env.AI_SERVICE_PORT,
+};
+for (const [key, port] of Object.entries(portOverrides)) {
+  if (!port) continue;
+  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)
+    throw new Error("Invalid port for " + key);
+  const service = services[key];
+  const origin = new URL(service.url);
+  origin.port = port;
+  service.url = origin.origin;
+  if (service.health) service.health = service.url + new URL(service.health).pathname;
+}
 const selected = modeServices[mode];
 const state = Object.fromEntries(
   Object.keys(services).map((key) => [
@@ -99,7 +113,7 @@ const state = Object.fromEntries(
 );
 const children = new Map();
 const externallyRunning = new Set();
-const healthChecks = new Map();
+
 let stopping = false;
 let frame = 0;
 let renderedLines = 0;
@@ -146,17 +160,6 @@ function title() {
   if (mode === "ai") return "AI MENTOR | AI SERVICE";
   return `AI MENTOR | ${services[selected[0]].group.replace(" APPLICATION", "")} ${services[selected[0]].label}`;
 }
-function statusWord(status) {
-  return {
-    starting: "STARTING",
-    checking: "CHECKING",
-    waiting: "WAITING",
-    ready: "READY",
-    restarting: "RESTARTING",
-    failed: "FAILED",
-    idle: "IDLE",
-  }[status];
-}
 function markPhase(key, name, event = "start") {
   const phases = state[key].phases;
   const now = Date.now();
@@ -183,28 +186,13 @@ function phaseSummary(key) {
     ? `${"".padEnd(22)}${parts.map(([label, value]) => `${label} ${value}`).join("  |  ")}`
     : null;
 }
-function aiPythonPath() {
-  const configured = process.env.AI_SERVICE_PYTHON;
-  const configuredPath = configured
-    ? isAbsolute(configured)
-      ? configured
-      : resolve(configured)
-    : null;
-  const localVenv = resolve("ai_service", ".venv", "Scripts", "python.exe");
-  const candidates = [configuredPath, localVenv, "python"].filter(Boolean);
-  return candidates.find(
-    (candidate) => candidate === "python" || require("node:fs").existsSync(candidate),
-  );
-}
-
 function commandFor(key) {
   if (key !== "aiApi") return { executable: process.execPath, args: [npmCli, "run", "dev"] };
-  const python = aiPythonPath();
-  if (!python)
+  if (!require("node:fs").existsSync(python))
     throw new Error(
       "AI service Python environment not found. Run npm run setup:ai or set AI_SERVICE_PYTHON.",
     );
-  return { executable: python, args: ["graceful_server.py"] };
+  return { executable: python, args: ["-m", "backend.graceful_server"] };
 }
 
 function servicePrefix(key) {
@@ -254,7 +242,7 @@ function serviceRow(key, statusColor) {
   const data = state[key];
   const mark = lattice(data.status).padEnd(10);
   const role = service.label.padEnd(4);
-  const status = statusWord(data.status).padEnd(10);
+  const status = data.status.toUpperCase().padEnd(10);
   const detail = data.detail.slice(0, 28).padEnd(28);
   return `  ${mark} ${service.color}${role}${C.reset} ${statusColor}${status}${C.reset}${detail}${C.dim}${timingLabel(key).padStart(16)}${C.reset}`;
 }
@@ -322,7 +310,6 @@ function log(key, text, target = process.stdout) {
     return;
   if (/^\[INFO\] (Allowed frontend origins|Keep this terminal open|HMR update means)/.test(clean))
     return;
-  if (clean.includes(services[key].ready)) return;
   clearDashboard();
   target.write(
     `${services[key].color}[${servicePrefix(key)}/${services[key].label}]${C.reset} ${clean}\n`,
@@ -338,33 +325,26 @@ function setState(key, status, detail) {
   }
   render();
 }
-function checkHealth(url) {
-  return new Promise((resolve) => {
-    const request = http.get(url, { timeout: 2500 }, (response) => {
-      response.resume();
-      resolve(response.statusCode >= 200 && response.statusCode < 500);
-    });
-    request.on("timeout", () => {
-      request.destroy();
-      resolve(false);
-    });
-    request.on("error", () => resolve(false));
-  });
-}
-async function waitForLiveBackend(apiKey) {
-  if (healthChecks.has(apiKey)) return healthChecks.get(apiKey);
-  const task = (async () => {
-    const deadline = Date.now() + READY_TIMEOUT_MS;
-    while (!stopping && Date.now() < deadline) {
-      if (state[apiKey].status !== "checking") return false;
-      if (await checkHealth(services[apiKey].health)) return true;
-      await new Promise((resolve) => setTimeout(resolve, 200));
+async function awaitReady(key) {
+  const service = services[key];
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  markPhase(key, "health", "start");
+  while (!stopping && Date.now() < deadline) {
+    if (await checkHealth(service)) {
+      if (stopping) return;
+      markPhase(key, "health", "end");
+      markPhase(key, "process", "end");
+      setState(key, "ready", serviceUrl(key));
+      const dependent = selected.find((k) => services[k].backend === key);
+      if (dependent) spawnService(dependent);
+      finishIfReady();
+      return;
     }
-    return false;
-  })().finally(() => healthChecks.delete(apiKey));
-  healthChecks.set(apiKey, task);
-  return task;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  if (!stopping) failService(key, "Readiness timed out at " + (service.health || service.url));
 }
+
 function stream(streamValue, key, target, onLine) {
   let pending = "";
   streamValue.on("data", (chunk) => {
@@ -384,13 +364,27 @@ function spawnService(key) {
   markPhase(key, "process", "start");
   setState(key, "starting", service.label === "API" ? "Launching backend" : "Launching Vite");
   const command = commandFor(key);
-  const serviceEnv =
-    key === "aiApi" ? { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" } : process.env;
+  const serviceEnv = { ...process.env };
+  if (key === "aiApi") Object.assign(serviceEnv, { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
+  else if (service.backend) {
+    if (portOverrides[service.backend])
+      serviceEnv.VITE_API_BASE_URL = services[service.backend].url;
+    if (key === "userWeb" && portOverrides.adminWeb)
+      serviceEnv.VITE_ADMIN_APP_URL = services.adminWeb.url;
+    if (portOverrides[key]) command.args.push("--", "--port", portOverrides[key]);
+  } else {
+    if (portOverrides[key]) serviceEnv.PORT = portOverrides[key];
+    if (portOverrides.aiApi) serviceEnv.AI_SERVICE_URL = services.aiApi.url;
+    if (key === "userApi" && portOverrides.userWeb) serviceEnv.FRONTEND_URL = services.userWeb.url;
+    if (key === "adminApi" && portOverrides.adminWeb)
+      serviceEnv.FRONTEND_ADMIN_URL = services.adminWeb.url;
+  }
   const child = spawn(command.executable, command.args, {
     cwd: service.folder,
     env: serviceEnv,
     stdio: ["inherit", "pipe", "pipe"],
     windowsHide: false,
+    detached: process.platform !== "win32",
   });
   children.set(key, child);
   const onLine = async (text) => {
@@ -418,39 +412,22 @@ function spawnService(key) {
       )
     )
       return;
-    if (text.includes(service.ready)) {
-      if (state[key].status === "ready") return;
-      if (service.label === "API") {
-        markPhase(key, "schema", "end");
-        markPhase(key, "health", "start");
-        setState(key, "checking", "Verifying health endpoint");
-        if (!(await waitForLiveBackend(key))) return;
-        markPhase(key, "health", "end");
-      }
-      markPhase(key, "process", "end");
-      setState(key, "ready", serviceUrl(key));
-      const dependent = key === "userApi" ? "userWeb" : key === "adminApi" ? "adminWeb" : null;
-      if (dependent && selected.includes(dependent)) spawnService(dependent);
-      finishIfReady();
-    }
   };
   stream(child.stdout, key, process.stdout, onLine);
   stream(child.stderr, key, process.stderr, onLine);
   child.on("error", (error) => failService(key, error.message));
   child.on("exit", (code, signal) => {
     children.delete(key);
-    if (!stopping && code !== 0)
+    if (!stopping)
       failService(key, `Exited with code ${code ?? "unknown"}${signal ? ` (${signal})` : ""}`);
     if (children.size === 0 && stopping) process.exit(process.exitCode || 0);
   });
-  setTimeout(() => {
-    if (!["ready", "failed"].includes(state[key].status)) failService(key, "Readiness timed out");
-  }, READY_TIMEOUT_MS);
+  void awaitReady(key).catch((error) => failService(key, error.message));
 }
 async function standaloneFrontend(key) {
   const apiKey = services[key].backend;
   setState(key, "checking", `Checking ${serviceUrl(apiKey)}`);
-  if (!(await checkHealth(services[apiKey].health))) {
+  if (!(await checkHealth(services[apiKey]))) {
     failService(
       key,
       `Backend unavailable. Run npm run dev:${apiKey === "userApi" ? "backend" : "backend-admin"}`,
@@ -467,6 +444,7 @@ function finishIfReady() {
     animation = null;
   }
   render();
+  if (!interactive) console.log("[READY]", selected.map((k) => serviceUrl(k)).join(" "));
   if (interactive) process.stdout.write("\x1b[?25h");
 }
 function failService(key, detail) {
@@ -488,20 +466,28 @@ function stopAll(signal = "SIGTERM") {
   if (animation) clearInterval(animation);
   clearDashboard();
   process.stdout.write("\x1b[?25h[STOPPING] Development services\n");
-  for (const child of children.values()) if (!child.killed) child.kill(signal);
+  for (const child of children.values()) {
+    if (!child.pid || child.killed) continue;
+    if (process.platform === "win32")
+      require("node:child_process").spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
+    else
+      try {
+        process.kill(-child.pid, signal);
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+  }
 }
 async function detectExistingServices() {
   for (const key of selected) {
     const service = services[key];
-    const probeUrl = service.label === "API" ? service.health : service.url;
-    if (!(await checkHealth(probeUrl))) continue;
-
+    if (!(await checkHealth(service))) continue;
     externallyRunning.add(key);
     state[key].runStartedAt = null;
     state[key].elapsed = null;
     setState(key, "ready", `${serviceUrl(key)} | already running`);
 
-    if (service.label === "API") {
+    if (key === "userApi" || key === "adminApi") {
       const dependent = key === "userApi" ? "userWeb" : "adminWeb";
       if (selected.includes(dependent) && !externallyRunning.has(dependent)) {
         setState(dependent, "waiting", "Backend already available");

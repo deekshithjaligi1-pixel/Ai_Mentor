@@ -1,8 +1,26 @@
-import { Course, Module, Lesson, LessonContent } from "../models/modelAssociations.js";
+import { Op } from "sequelize";
+import {
+  Course,
+  Module,
+  Lesson,
+  LessonContent,
+  CourseWishlist,
+} from "../models/modelAssociations.js";
 import { sequelize } from "../config/db.js";
 import { sendServerError, logServerError, dependencyFailure } from "../utils/apiError.js";
 import { courseDuration } from "../utils/courseDuration.js";
+import { getAIServiceHeaders } from "../../shared/server/ai-client.mjs";
 import { AppError, ForbiddenError, NotFoundError, forwardError } from "../utils/error.js";
+import buildLogger from "../utils/logger.js";
+import {
+  COURSE_PRICE_OPTIONS,
+  COURSE_SORT_FIELDS,
+  DEFAULT_CATALOG_PAGE_SIZE,
+  MAX_CATALOG_PAGE_SIZE,
+  parseListQueryValues,
+} from "../schemas/courseSchema.js";
+
+const log = buildLogger("COURSE");
 
 /* =========================
    HELPERS
@@ -50,26 +68,248 @@ const formatCourse = (course) => ({
   isBookmarked: course.isBookmarked,
 });
 
+const SORT_ORDER_MAP = {
+  oldest: [
+    ["createdAt", "ASC"],
+    ["id", "ASC"],
+  ],
+  newest: [
+    ["createdAt", "DESC"],
+    ["id", "DESC"],
+  ],
+  title_asc: [
+    ["title", "ASC"],
+    ["id", "ASC"],
+  ],
+  title_desc: [
+    ["title", "DESC"],
+    ["id", "DESC"],
+  ],
+  price_asc: [
+    ["priceValue", "ASC"],
+    ["id", "ASC"],
+  ],
+  price_desc: [
+    ["priceValue", "DESC"],
+    ["id", "DESC"],
+  ],
+  popular: [
+    ["studentsCount", "DESC"],
+    ["id", "ASC"],
+  ],
+  rating: [
+    ["rating", "DESC"],
+    ["id", "ASC"],
+  ],
+};
+
+const normalizeCategoryName = (category) => (category === "Databases" ? "Database" : category);
+
+const expandCategoryVariants = (categories) => {
+  const expanded = new Set();
+  for (const category of categories) {
+    expanded.add(category);
+    if (category === "Database") expanded.add("Databases");
+    if (category === "Databases") expanded.add("Database");
+  }
+  return [...expanded];
+};
+
+const escapeLikePattern = (value) => value.replace(/[\\%_]/g, "\\$&");
+
+const getPositiveInt = (value, fallback) => {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const parseCatalogParams = (rawQuery = {}) => {
+  const isCatalogRequest = Boolean(
+    rawQuery.paginated === true ||
+    rawQuery.paginated === "true" ||
+    rawQuery.paginated === "1" ||
+    rawQuery.q !== undefined ||
+    rawQuery.category !== undefined ||
+    rawQuery.level !== undefined ||
+    rawQuery.price !== undefined ||
+    rawQuery.sort !== undefined,
+  );
+
+  const page = getPositiveInt(rawQuery.page, 1);
+  const rawLimit = getPositiveInt(
+    rawQuery.limit,
+    isCatalogRequest ? DEFAULT_CATALOG_PAGE_SIZE : 10,
+  );
+  const limit = Math.min(rawLimit, MAX_CATALOG_PAGE_SIZE);
+  const offset = (page - 1) * limit;
+
+  const q = typeof rawQuery.q === "string" ? rawQuery.q.trim().slice(0, 120) : "";
+  const category = (parseListQueryValues(rawQuery.category) || []).map(normalizeCategoryName);
+  const level = parseListQueryValues(rawQuery.level) || [];
+  const price = [
+    ...new Set((parseListQueryValues(rawQuery.price) || []).map((v) => v.toLowerCase())),
+  ].filter((v) => COURSE_PRICE_OPTIONS.includes(v));
+  const rawSort = typeof rawQuery.sort === "string" ? rawQuery.sort.trim().toLowerCase() : "";
+  const sort = COURSE_SORT_FIELDS.includes(rawSort) ? rawSort : "oldest";
+
+  return {
+    isCatalogRequest,
+    page,
+    limit,
+    offset,
+    q,
+    category,
+    level,
+    price,
+    sort,
+  };
+};
+
+const buildCatalogWhere = ({ baseWhere = {}, q, category, level, price }) => {
+  const where = { ...baseWhere, status: "published" };
+  const andConditions = [];
+
+  if (q) {
+    const pattern = `%${escapeLikePattern(q)}%`;
+    const searchOperator = sequelize?.getDialect?.() === "postgres" ? Op.iLike : Op.like;
+    andConditions.push({
+      [Op.or]: [
+        { title: { [searchOperator]: pattern } },
+        { category: { [searchOperator]: pattern } },
+      ],
+    });
+  }
+
+  if (category.length > 0) {
+    where.category = { [Op.in]: expandCategoryVariants(category) };
+  }
+
+  if (level.length > 0) {
+    where.level = { [Op.in]: level };
+  }
+
+  if (price.length === 1) {
+    if (price[0] === "free") {
+      andConditions.push({
+        [Op.or]: [{ priceValue: { [Op.lte]: 0 } }, { priceValue: null }],
+      });
+    } else if (price[0] === "paid") {
+      where.priceValue = { [Op.gt]: 0 };
+    }
+  }
+
+  if (andConditions.length > 0) {
+    where[Op.and] = andConditions;
+  }
+
+  return where;
+};
+
+const buildCatalogFacets = async (baseWhere = {}) => {
+  const facetRows = await Course.findAll({
+    where: { ...baseWhere, status: "published" },
+    attributes: ["category", "level"],
+    raw: true,
+  });
+
+  const categories = new Set();
+  const levels = new Set();
+  for (const row of Array.isArray(facetRows) ? facetRows : []) {
+    const cat = typeof row?.category === "string" ? normalizeCategoryName(row.category.trim()) : "";
+    const lvl = typeof row?.level === "string" ? row.level.trim() : "";
+    if (cat) categories.add(cat);
+    if (lvl) levels.add(lvl);
+  }
+
+  return {
+    categories: [...categories].sort((a, b) => a.localeCompare(b)),
+    levels: [...levels].sort((a, b) => a.localeCompare(b)),
+  };
+};
+
+const buildPaginationMeta = ({ page, limit, total }) => {
+  const totalCount = Number.isFinite(Number(total)) ? Number(total) : 0;
+  const totalPages = totalCount > 0 ? Math.ceil(totalCount / limit) : 0;
+  return {
+    page,
+    limit,
+    total: totalCount,
+    totalPages,
+    hasNextPage: totalPages > 0 && page < totalPages,
+    hasPrevPage: totalCount > 0 && page > 1,
+  };
+};
+
+const buildAppliedFilters = ({ q, category, level, price, sort }) => ({
+  q,
+  category,
+  level,
+  price,
+  sort,
+});
+
+const buildCatalogPayload = ({
+  courses = [],
+  page,
+  limit,
+  total = 0,
+  facets = { categories: [], levels: [] },
+  catalog,
+}) => ({
+  courses,
+  pagination: buildPaginationMeta({ page, limit, total }),
+  facets,
+  applied: buildAppliedFilters(catalog),
+});
+
+const formatMyCourse = (course) => ({
+  id: course.id,
+  title: course.title,
+  category: course.category,
+  level: course.level,
+  lessons: course.lessons,
+  lessonsCount: course.lessonsCount ?? parseLessonsCount(course.lessons),
+  image: course.image,
+  duration: courseDuration(course.modules),
+});
+
 const getCourses = async (req, res, next) => {
   try {
-    const page = parseInt(req.query.page, 10) || 1;
-    const limit = parseInt(req.query.limit, 10) || 10;
+    const catalog = parseCatalogParams(req.validatedQuery ?? req.query ?? {});
 
-    const sanitizedPage = page > 0 ? page : 1;
-    const sanitizedLimit = limit > 0 ? limit : 10;
-    const offset = (sanitizedPage - 1) * sanitizedLimit;
+    if (!catalog.isCatalogRequest) {
+      const { rows } = await Course.findAndCountAll({
+        where: { status: "published" },
+        order: [["createdAt", "ASC"]],
+        limit: catalog.limit,
+        offset: catalog.offset,
+      });
 
-    const { rows } = await Course.findAndCountAll({
-      where: { status: "published" },
-      order: [["createdAt", "ASC"]],
-      limit: sanitizedLimit,
-      offset: offset,
-    });
+      // Preserve array response for existing unpaginated callers.
+      return res.json(rows.map(formatCourse));
+    }
 
-    // Directly return the mapped array so the frontend doesn't break
-    res.json(rows.map(formatCourse));
+    const where = buildCatalogWhere(catalog);
+    const [{ count, rows }, facets] = await Promise.all([
+      Course.findAndCountAll({
+        where,
+        order: SORT_ORDER_MAP[catalog.sort],
+        limit: catalog.limit,
+        offset: catalog.offset,
+      }),
+      buildCatalogFacets(),
+    ]);
+
+    return res.json(
+      buildCatalogPayload({
+        courses: rows.map(formatCourse),
+        page: catalog.page,
+        limit: catalog.limit,
+        total: count,
+        facets,
+        catalog,
+      }),
+    );
   } catch (error) {
-    console.error("GET COURSES ERROR:", error);
     return forwardError(
       next,
       res,
@@ -80,6 +320,7 @@ const getCourses = async (req, res, next) => {
         [],
         error?.message || "Failed to load courses",
       ),
+      error,
     );
   }
 };
@@ -94,14 +335,12 @@ const getCourseById = async (req, res, next) => {
       return forwardError(next, res, new NotFoundError("Course not found"));
     }
 
-    // Block access to disabled/deleted courses — NO exceptions
     if (course.status !== "published") {
       return forwardError(next, res, new ForbiddenError("This course is not currently available."));
     }
 
     res.json(formatCourse(course));
   } catch (error) {
-    console.error("GET COURSE BY ID ERROR:", error);
     return forwardError(
       next,
       res,
@@ -112,6 +351,7 @@ const getCourseById = async (req, res, next) => {
         [],
         error?.message || "Failed to load course",
       ),
+      error,
     );
   }
 };
@@ -121,46 +361,75 @@ const getCourseById = async (req, res, next) => {
 ========================= */
 const getMyCourses = async (req, res) => {
   try {
+    const catalog = parseCatalogParams(req.validatedQuery ?? req.query ?? {});
+
     if (!req.user) {
-      return res.json([]);
+      return catalog.isCatalogRequest
+        ? res.json(buildCatalogPayload({ page: catalog.page, limit: catalog.limit, catalog }))
+        : res.json([]);
     }
 
     const purchasedIds = req.user.purchasedCourses?.map((c) => String(c.courseId)) || [];
 
     if (purchasedIds.length === 0) {
-      return res.json([]);
+      return catalog.isCatalogRequest
+        ? res.json(buildCatalogPayload({ page: catalog.page, limit: catalog.limit, catalog }))
+        : res.json([]);
     }
 
-    const myCourses = await Course.findAll({
-      where: {
-        id: purchasedIds,
-        status: "published",
-      },
-      order: [["createdAt", "ASC"]],
-      include: [
-        {
-          model: Module,
-          as: "modules",
-          attributes: ["id"],
-          include: [{ model: Lesson, as: "lessons", attributes: ["id", "duration"] }],
+    if (!catalog.isCatalogRequest) {
+      const myCourses = await Course.findAll({
+        where: {
+          id: purchasedIds,
+          status: "published",
         },
-      ],
-    });
+        order: [["createdAt", "ASC"]],
+        include: [
+          {
+            model: Module,
+            as: "modules",
+            attributes: ["id"],
+            include: [{ model: Lesson, as: "lessons", attributes: ["id", "duration"] }],
+          },
+        ],
+      });
 
-    res.json(
-      myCourses.map((course) => ({
-        id: course.id,
-        title: course.title,
-        category: course.category,
-        level: course.level,
-        lessons: course.lessons,
-        lessonsCount: course.lessonsCount ?? parseLessonsCount(course.lessons),
-        image: course.image,
-        duration: courseDuration(course.modules),
-      })),
+      return res.json(myCourses.map(formatMyCourse));
+    }
+
+    const baseWhere = { id: purchasedIds };
+    const where = buildCatalogWhere({ ...catalog, baseWhere });
+    const [{ count, rows }, facets] = await Promise.all([
+      Course.findAndCountAll({
+        where,
+        order: SORT_ORDER_MAP[catalog.sort],
+        limit: catalog.limit,
+        offset: catalog.offset,
+        distinct: true,
+        include: [
+          {
+            model: Module,
+            as: "modules",
+            attributes: ["id"],
+            include: [{ model: Lesson, as: "lessons", attributes: ["id", "duration"] }],
+          },
+        ],
+      }),
+      buildCatalogFacets(baseWhere),
+    ]);
+
+    return res.json(
+      buildCatalogPayload({
+        courses: rows.map(formatMyCourse),
+        page: catalog.page,
+        limit: catalog.limit,
+        total: count,
+        facets,
+        catalog,
+      }),
     );
   } catch (error) {
-    console.error("MY COURSES ERROR:", error);
+    log.error({ err: error, requestId: req.id }, "My courses error");
     res.status(500).json({
       success: false,
       message: "Failed to fetch your courses. Please try again.",
@@ -181,16 +450,14 @@ const getCourseLearningData = async (req, res, next) => {
       return forwardError(next, res, new NotFoundError("Learning data not found"));
     }
 
-    // Disabled = completely blocked for ALL users, including enrolled
     if (course.status === "disabled") {
       return forwardError(next, res, new ForbiddenError("This course is currently disabled."));
     }
 
-    // Deleted = not found
     if (course.status === "deleted") {
       return forwardError(next, res, new NotFoundError("Learning data not found"));
     }
-    // Check if user purchased/enrolled in the course
+
     const purchasedCourses = req.user.purchasedCourses?.map((c) => String(c.courseId)) || [];
 
     const hasAccess = purchasedCourses.includes(String(course.id));
@@ -254,18 +521,26 @@ const getCourseLearningData = async (req, res, next) => {
       }),
     );
 
-    let currentLesson = null;
-
-    for (const module of formattedModules) {
-      const firstLesson = module.lessons?.[0];
-      if (firstLesson) {
-        currentLesson = {
-          ...firstLesson,
-          module: module.title,
-        };
-        break;
-      }
-    }
+    const enrollment = req.user.purchasedCourses?.find(
+      (entry) => entry?.courseId != null && String(entry.courseId) === String(course.id),
+    );
+    const progress = enrollment?.progress;
+    const completedIds = new Set(
+      (Array.isArray(progress?.completedLessons) ? progress.completedLessons : [])
+        .filter((entry) => entry?.lessonId != null)
+        .map((entry) => String(entry.lessonId)),
+    );
+    const lessons = formattedModules.flatMap((module) =>
+      module.lessons.map((lesson) => ({ ...lesson, module: module.title })),
+    );
+    const savedId = progress?.currentLesson?.lessonId;
+    const savedLesson =
+      savedId == null ? null : lessons.find((lesson) => String(lesson.id) === String(savedId));
+    const currentLesson =
+      (savedLesson && !completedIds.has(String(savedLesson.id)) ? savedLesson : null) ??
+      lessons.find((lesson) => !completedIds.has(String(lesson.id))) ??
+      lessons.at(-1) ??
+      null;
 
     res.json({
       modules: formattedModules,
@@ -279,7 +554,6 @@ const getCourseLearningData = async (req, res, next) => {
       currentLesson,
     });
   } catch (error) {
-    console.error("GET COURSE LEARNING DATA ERROR:", error);
     return forwardError(
       next,
       res,
@@ -290,10 +564,10 @@ const getCourseLearningData = async (req, res, next) => {
         [],
         error?.message || "Failed to load learning data",
       ),
+      error,
     );
   }
 };
-
 /* =================================
    GET COURSE AND LESSON TITLES
 ===================================== */
@@ -315,7 +589,7 @@ const getCourseAndLessonTitles = async (courseId, lessonId) => {
       lessonTitle: lesson.title || null,
     };
   } catch (error) {
-    console.error("Error reading course/lesson titles:", error);
+    log.error({ err: error }, "Error reading course/lesson titles");
     return null;
   }
 };
@@ -334,7 +608,6 @@ const getStatsCards = async (req, res, next) => {
       certificates: 0,
     });
   } catch (error) {
-    console.error("GET STATS CARDS ERROR:", error);
     return forwardError(
       next,
       res,
@@ -345,6 +618,7 @@ const getStatsCards = async (req, res, next) => {
         [],
         error?.message || "Failed to load stats",
       ),
+      error,
     );
   }
 };
@@ -352,7 +626,7 @@ const getStatsCards = async (req, res, next) => {
 /* =========================
    ADMIN STUBS (UNCHANGED)
 ========================= */
-const addCourse = async (req, res, next) => {
+const addCourse = async (req, res, _next) => {
   try {
     const course = await Course.create({
       ...req.body,
@@ -634,28 +908,39 @@ const addModules = async (req, res, next) => {
     );
   }
 };
-
 const generateCourseSyllabusWithAI = async (req, res, next) => {
   try {
     const { id } = req.params;
     const course = await Course.findByPk(id);
-    if (!course) return forwardError(next, res, new NotFoundError("Course not found"));
 
-    // 1. Call Python AI Service
+    if (!course) {
+      return forwardError(next, res, new NotFoundError("Course not found"));
+    }
+
+    const aiHeaders = await getAIServiceHeaders().catch(() => null);
+
+    if (!aiHeaders) {
+      logServerError(req, dependencyFailure("AI_SERVICE_AUTH_FAILED"), "generateSyllabus.auth");
+      return syllabusUnavailable(req, res);
+    }
+
     const aiResponse = await fetch(`${process.env.AI_SERVICE_URL}/generate-syllabus`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...aiHeaders,
+      },
       body: JSON.stringify({
         course_title: course.title,
         category: course.category,
       }),
     }).catch(() => null);
 
-    // fetch failed (service down, connection refused): log a fixed code, never the error text
     if (!aiResponse) {
       logServerError(req, dependencyFailure("AI_SERVICE_UNREACHABLE"), "generateSyllabus.provider");
       return syllabusUnavailable(req, res);
     }
+
     if (!aiResponse.ok) {
       logServerError(
         req,
@@ -666,6 +951,7 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
     }
 
     const data = await aiResponse.json();
+
     if (data.error) {
       logServerError(
         req,
@@ -675,8 +961,8 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
       return syllabusUnavailable(req, res);
     }
 
-    // 2. Insert into DB
     let moduleOrder = 1;
+
     for (const mod of data.modules) {
       const newModule = await Module.create({
         courseId: course.id,
@@ -685,6 +971,7 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
       });
 
       let lessonOrder = 1;
+
       for (const les of mod.lessons) {
         await Lesson.create({
           moduleId: newModule.id,
@@ -699,6 +986,258 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
     res.json({ message: "Syllabus generated successfully", data: data });
   } catch (error) {
     return sendServerError(req, res, error, "courseController.generateSyllabus");
+  }
+};
+
+/* =========================
+   GET RECOMMENDED COURSES (DB)
+========================= */
+const getRecommendedCourses = async (req, res) => {
+  try {
+    const parsedLimit = parseInt(req.query?.limit, 10);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 10) : 4;
+
+    const publishedCourses = await Course.findAll({
+      where: { status: "published" },
+      order: [["createdAt", "ASC"]],
+    });
+
+    const purchasedIds = new Set(
+      (req.user?.purchasedCourses || [])
+        .map((entry) => entry?.courseId ?? entry?.id ?? entry?.course?.id)
+        .filter((id) => id !== undefined && id !== null)
+        .map((id) => String(id)),
+    );
+
+    const enrolledCourses = publishedCourses.filter((c) => purchasedIds.has(String(c.id)));
+    const candidateCourses = publishedCourses.filter((c) => !purchasedIds.has(String(c.id)));
+
+    const preferredCategories = new Map();
+    const preferredLevels = new Set();
+
+    for (const enrolled of enrolledCourses) {
+      if (enrolled.category) {
+        const key = enrolled.category.trim().toLowerCase();
+        preferredCategories.set(key, (preferredCategories.get(key) || 0) + 1);
+      }
+
+      if (enrolled.level) {
+        preferredLevels.add(enrolled.level.trim().toLowerCase());
+      }
+    }
+
+    const scored = candidateCourses.map((course) => {
+      const catKey = (course.category || "").trim().toLowerCase();
+      const levelKey = (course.level || "").trim().toLowerCase();
+      const rating = Number(course.rating) || 0;
+      const studentsCount = Number(course.studentsCount) || 0;
+
+      let score = 0;
+      let reason = "";
+
+      const categoryMatches = preferredCategories.get(catKey) || 0;
+
+      if (categoryMatches > 0) {
+        score += 4 * categoryMatches;
+        reason = `Matches your interest in ${course.category}`;
+      }
+
+      if (levelKey && preferredLevels.has(levelKey)) {
+        score += 2;
+
+        if (!reason) {
+          reason = `Fits your ${course.level} learning level`;
+        }
+      }
+
+      if (rating >= 4.5) {
+        score += 1;
+
+        if (!reason) {
+          reason = `Highly rated (${rating.toFixed(1)}★)`;
+        }
+      }
+
+      if (!reason) {
+        if (levelKey === "beginner") {
+          reason = `Beginner-friendly ${course.category} course`;
+        } else if (studentsCount > 0) {
+          reason = `Popular in ${course.category}`;
+        } else {
+          reason = `Explore ${course.category}`;
+        }
+      }
+
+      return {
+        course,
+        score,
+        rating,
+        studentsCount,
+        reason,
+      };
+    });
+
+    scored.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.rating - a.rating ||
+        b.studentsCount - a.studentsCount ||
+        Number(a.course.id) - Number(b.course.id),
+    );
+
+    const recommendations = scored.slice(0, limit).map(({ course, reason }) => ({
+      ...formatCourse(course),
+      reason,
+    }));
+
+    return res.json({ recommendations, total: recommendations.length });
+  } catch (error) {
+    console.error("RECOMMENDED COURSES ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load recommended courses. Please try again.",
+    });
+  }
+};
+
+/* =========================
+   COURSE WISHLIST
+========================= */
+
+// ADD COURSE TO WISHLIST
+const addCourseToWishlist = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const courseId = Number(req.params.courseId);
+
+    if (!Number.isInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid course ID",
+      });
+    }
+
+    const course = await Course.findByPk(courseId);
+
+    if (!course || course.status !== "published") {
+      return forwardError(next, res, new NotFoundError("Course not found"));
+    }
+
+    const [wishlistEntry, created] = await CourseWishlist.findOrCreate({
+      where: { userId, courseId },
+      defaults: { userId, courseId },
+    });
+
+    return res.status(created ? 201 : 200).json({
+      success: true,
+      message: created ? "Course added to wishlist" : "Course already saved",
+      isSaved: true,
+      wishlistId: wishlistEntry.id,
+    });
+  } catch (error) {
+    return forwardError(
+      next,
+      res,
+      new AppError(
+        "Internal Server Error",
+        500,
+        "INTERNAL_SERVER_ERROR",
+        [],
+        error?.message || "Failed to save course",
+      ),
+      error,
+    );
+  }
+};
+
+// REMOVE COURSE FROM WISHLIST
+const removeCourseFromWishlist = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const courseId = Number(req.params.courseId);
+
+    if (!Number.isInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid course ID",
+      });
+    }
+
+    await CourseWishlist.destroy({
+      where: { userId, courseId },
+    });
+
+    return res.json({
+      success: true,
+      message: "Course removed from wishlist",
+      isSaved: false,
+    });
+  } catch (error) {
+    return forwardError(
+      next,
+      res,
+      new AppError(
+        "Internal Server Error",
+        500,
+        "INTERNAL_SERVER_ERROR",
+        [],
+        error?.message || "Failed to remove course",
+      ),
+      error,
+    );
+  }
+};
+
+// GET SAVED COURSES
+const getWishlist = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
+    const offset = (page - 1) * limit;
+
+    const { rows, count } = await CourseWishlist.findAndCountAll({
+      where: { userId },
+      include: [
+        {
+          model: Course,
+          required: true,
+          where: { status: "published" },
+        },
+      ],
+      order: [["createdAt", "DESC"]],
+      limit,
+      offset,
+      distinct: true,
+    });
+
+    const courses = rows.map((entry) => formatCourse(entry.Course));
+
+    return res.json({
+      success: true,
+      courses,
+      pagination: {
+        page,
+        limit,
+        total: count,
+        totalPages: Math.ceil(count / limit),
+      },
+    });
+  } catch (error) {
+    return forwardError(
+      next,
+      res,
+      new AppError(
+        "Internal Server Error",
+        500,
+        "INTERNAL_SERVER_ERROR",
+        [],
+        error?.message || "Failed to load wishlist",
+      ),
+      error,
+    );
   }
 };
 
@@ -719,4 +1258,8 @@ export {
   addLessons,
   addModules,
   generateCourseSyllabusWithAI,
+  getRecommendedCourses,
+  addCourseToWishlist,
+  removeCourseFromWishlist,
+  getWishlist,
 };

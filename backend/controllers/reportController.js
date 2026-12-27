@@ -4,7 +4,7 @@ import User from "../models/User.js";
 import { createNotification } from "./notificationController.js";
 import AdminNotification from "../models/AdminNotification.js";
 import CourseReport from "../models/CourseReport.js";
-import { sendServerError, sendApiError } from "../utils/apiError.js";
+import { sendServerError } from "../utils/apiError.js";
 
 // Roles that moderate course reports. These are the User.role enum values in
 // backend/models/User.js ("superadmin" is lowercase there, as in

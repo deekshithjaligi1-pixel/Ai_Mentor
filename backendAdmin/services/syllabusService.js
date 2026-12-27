@@ -1,6 +1,6 @@
-import { Module, Lesson } from "../models/index.js";
+import { Course, Module, Lesson } from "../models/index.js";
 import { sequelize } from "../config/db.js";
-import { getAIServiceHeaders } from "../utils/aiService.js";
+import { getAIServiceHeaders } from "../../shared/server/ai-client.mjs";
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_MODULES = 12;
@@ -17,6 +17,15 @@ export class SyllabusServiceError extends Error {
     this.code = code;
     this.status = status;
     this.retryable = retryable;
+  }
+}
+
+export class SyllabusConflictError extends Error {
+  constructor() {
+    super("A syllabus already exists for this course");
+    this.name = "SyllabusConflictError";
+    this.code = "SYLLABUS_EXISTS";
+    this.status = 409;
   }
 }
 
@@ -99,7 +108,7 @@ export const requestSyllabus = async (
 
   let headers;
   try {
-    headers = getAIServiceHeaders(serviceKey);
+    headers = await getAIServiceHeaders(serviceKey);
   } catch {
     throw new SyllabusServiceError("SERVICE_CONFIGURATION", 500);
   }
@@ -178,9 +187,22 @@ export const requestSyllabus = async (
 export const persistSyllabus = async (
   courseId,
   data,
-  { database = sequelize, ModuleModel = Module, LessonModel = Lesson } = {},
+  { database = sequelize, CourseModel = Course, ModuleModel = Module, LessonModel = Lesson } = {},
 ) =>
   database.transaction(async (transaction) => {
+    const course = await CourseModel.findByPk(courseId, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!course) throw new SyllabusServiceError("COURSE_NOT_FOUND", 404);
+
+    const existingModule = await ModuleModel.findOne({
+      where: { courseId },
+      attributes: ["id"],
+      transaction,
+    });
+    if (existingModule) throw new SyllabusConflictError();
+
     for (const [moduleIndex, module] of data.modules.entries()) {
       const createdModule = await ModuleModel.create(
         {
@@ -205,3 +227,11 @@ export const persistSyllabus = async (
       }
     }
   });
+
+export const hasSyllabus = async (courseId, { ModuleModel = Module } = {}) => {
+  const existingModule = await ModuleModel.findOne({
+    where: { courseId },
+    attributes: ["id"],
+  });
+  return Boolean(existingModule);
+};

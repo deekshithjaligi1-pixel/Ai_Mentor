@@ -9,6 +9,7 @@ beforeAll(() => {
     disconnect() {}
   };
 });
+
 afterEach(cleanup);
 describe("LearningActivityCard", () => {
   it("shows an honest empty state without analytics data", () => {

@@ -10,7 +10,6 @@ import {
   Trash2,
   EyeOff,
   User,
-  ChevronDown,
 } from "lucide-react";
 import { callApi } from "../utils/api";
 
@@ -36,11 +35,11 @@ function DiscussionModal({ post, onClose, onHide, onDelete }) {
   if (!post) return null;
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-card border border-border rounded-3xl shadow-2xl w-full max-w-xl relative overflow-hidden">
+      <div className="bg-card border border-border rounded-card shadow-lg w-full max-w-xl relative overflow-hidden">
         {/* Close */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-xl bg-canvas-alt border border-border flex items-center justify-center hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400 transition-all z-10"
+          className="absolute top-4 right-4 w-8 h-8 rounded-control bg-canvas-alt border border-border flex items-center justify-center hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400 transition-all z-10"
         >
           ✕
         </button>
@@ -48,7 +47,7 @@ function DiscussionModal({ post, onClose, onHide, onDelete }) {
         <div className="p-7 space-y-5">
           {/* Header */}
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-teal-500/10 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-control bg-teal-500/10 flex items-center justify-center shrink-0">
               <User className="w-5 h-5 text-teal-500" />
             </div>
             <div>
@@ -64,28 +63,28 @@ function DiscussionModal({ post, onClose, onHide, onDelete }) {
 
           {/* Course name (if course post) */}
           {post.type === "course" && post.courseName && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-teal-500/5 border border-teal-500/20 rounded-xl">
+            <div className="flex items-center gap-2 px-3 py-2 bg-teal-500/5 border border-teal-500/20 rounded-card">
               <BookOpen className="w-3.5 h-3.5 text-teal-500" />
               <span className="text-xs text-teal-400 font-semibold">{post.courseName}</span>
             </div>
           )}
 
           {/* Content */}
-          <div className="p-4 bg-canvas-alt border border-border rounded-2xl text-sm text-main leading-relaxed">
+          <div className="p-4 bg-canvas-alt border border-border rounded-card text-sm text-main leading-relaxed">
             {post.content}
           </div>
 
           {/* Stats */}
           <div className="grid grid-cols-3 gap-3 text-center">
-            <div className="p-3 bg-canvas-alt border border-border rounded-2xl">
+            <div className="p-3 bg-canvas-alt border border-border rounded-card">
               <div className="text-[10px] text-muted uppercase tracking-widest mb-1">Likes</div>
               <div className="font-black text-main">{post.likes?.length ?? 0}</div>
             </div>
-            <div className="p-3 bg-canvas-alt border border-border rounded-2xl">
+            <div className="p-3 bg-canvas-alt border border-border rounded-card">
               <div className="text-[10px] text-muted uppercase tracking-widest mb-1">Replies</div>
               <div className="font-black text-main">{post.replies?.length ?? 0}</div>
             </div>
-            <div className="p-3 bg-canvas-alt border border-border rounded-2xl">
+            <div className="p-3 bg-canvas-alt border border-border rounded-card">
               <div className="text-[10px] text-muted uppercase tracking-widest mb-1">Posted</div>
               <div className="font-black text-main text-xs">
                 {new Date(post.createdAt).toLocaleDateString("en-IN", {
@@ -106,7 +105,7 @@ function DiscussionModal({ post, onClose, onHide, onDelete }) {
                 {post.replies.map((reply) => (
                   <div
                     key={reply.id}
-                    className="p-3 bg-canvas-alt border border-border rounded-xl text-sm text-main"
+                    className="p-3 bg-canvas-alt border border-border rounded-control text-sm text-main"
                   >
                     <span className="font-semibold text-teal-400 mr-2">{reply.userName}:</span>
                     {reply.text}
@@ -120,14 +119,14 @@ function DiscussionModal({ post, onClose, onHide, onDelete }) {
           <div className="flex gap-3 pt-2 border-t border-border">
             <button
               onClick={() => onHide(post)}
-              className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-orange-500/10 text-orange-400 border border-orange-500/20 hover:bg-orange-500 hover:text-white transition-all"
+              className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-control text-xs font-bold bg-orange-500/10 text-orange-400 border border-orange-500/20 hover:bg-orange-500 hover:text-white transition-all"
             >
               <EyeOff className="w-4 h-4" />
               {post.hiddenAt ? "Unhide Post" : "Hide Post"}
             </button>
             <button
               onClick={() => onDelete(post.id)}
-              className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-red-500/10 text-red-400 border border-red-500/20 hover:bg-red-500 hover:text-white transition-all"
+              className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-control text-xs font-bold bg-red-500/10 text-red-400 border border-red-500/20 hover:bg-red-500 hover:text-white transition-all"
             >
               <Trash2 className="w-4 h-4" />
               Delete Post
@@ -170,7 +169,6 @@ function DiscussionsPage() {
   const handleDeletePost = async (id) => {
     if (!window.confirm("Are you sure you want to permanently delete this post?")) return;
     try {
-      // Tell backend to delete the post
       await callApi(`/admin/discussions/${id}`, { method: "DELETE" });
       setDiscussions((prev) => prev.filter((post) => post.id !== id));
       setSelected(null);
@@ -246,15 +244,15 @@ function DiscussionsPage() {
 
           {/* Stats pills */}
           <div className="flex flex-wrap gap-3">
-            <div className="px-4 py-2 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center gap-2">
+            <div className="px-4 py-2 rounded-card bg-blue-500/10 border border-blue-500/20 flex items-center gap-2">
               <Globe className="w-4 h-4 text-blue-400" />
               <span className="text-xs font-bold text-blue-400">Global: {globalCount}</span>
             </div>
-            <div className="px-4 py-2 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center gap-2">
+            <div className="px-4 py-2 rounded-card bg-teal-500/10 border border-teal-500/20 flex items-center gap-2">
               <BookOpen className="w-4 h-4 text-teal-400" />
               <span className="text-xs font-bold text-teal-400">Course: {courseCount}</span>
             </div>
-            <div className="px-4 py-2 rounded-xl bg-canvas-alt border border-border flex items-center gap-2">
+            <div className="px-4 py-2 rounded-card bg-canvas-alt border border-border flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-muted" />
               <span className="text-xs font-bold text-muted">Total: {discussions.length}</span>
             </div>
@@ -264,7 +262,7 @@ function DiscussionsPage() {
         {/* Filters + Search */}
         <div className="flex flex-col sm:flex-row gap-3">
           {/* Type filter tabs */}
-          <div className="flex border border-border rounded-xl overflow-hidden shrink-0">
+          <div className="flex border border-border rounded-control overflow-hidden shrink-0">
             {["all", "global", "course"].map((t) => (
               <button
                 key={t}
@@ -286,113 +284,117 @@ function DiscussionsPage() {
               placeholder="Search by content, author, or course..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-canvas-alt border border-border text-sm text-main placeholder:text-muted focus:outline-none focus:border-teal-500 transition"
+              className="w-full pl-9 pr-4 py-2.5 rounded-control bg-canvas-alt border border-border text-sm text-main placeholder:text-muted focus:outline-none focus:border-teal-500 transition"
             />
           </div>
         </div>
 
         {/* Table */}
-        <div className="rounded-2xl border border-border overflow-hidden bg-canvas-alt/20 overflow-x-auto">
-          <table className="w-full min-w-[800px]">
-            <thead className="text-left text-[11px] uppercase tracking-widest text-muted bg-black/20">
-              <tr className="border-b border-border">
-                <th className="p-5">Author</th>
-                <th>Content</th>
-                <th>Type</th>
-                <th>Course</th>
-                <th>
-                  <div className="flex items-center gap-1">
-                    <ThumbsUp className="w-3 h-3" /> Likes
-                  </div>
-                </th>
-                <th>
-                  <div className="flex items-center gap-1">
-                    <MessageCircle className="w-3 h-3" /> Replies
-                  </div>
-                </th>
-                <th>
-                  <div className="flex items-center gap-1">
-                    <Clock className="w-3 h-3" /> Date
-                  </div>
-                </th>
-                <th className="pr-6 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length > 0 ? (
-                filtered.map((post) => (
-                  <tr
-                    key={post.id}
-                    className="border-b border-border hover:bg-white/5 transition-all"
-                  >
-                    {/* Author */}
-                    <td className="p-5">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-teal-500/10 flex items-center justify-center shrink-0">
-                          <User className="w-4 h-4 text-teal-500" />
-                        </div>
-                        <div>
-                          <div className="font-bold text-main text-sm">
-                            {post.author?.name || "Unknown"}
+        <div className="rounded-card border border-border bg-card shadow-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[800px]">
+              <thead className="text-left text-[11px] uppercase tracking-widest text-muted bg-canvas-alt">
+                <tr className="border-b border-border">
+                  <th className="p-5">Author</th>
+                  <th>Content</th>
+                  <th>Type</th>
+                  <th>Course</th>
+                  <th>
+                    <div className="flex items-center gap-1">
+                      <ThumbsUp className="w-3 h-3" /> Likes
+                    </div>
+                  </th>
+                  <th>
+                    <div className="flex items-center gap-1">
+                      <MessageCircle className="w-3 h-3" /> Replies
+                    </div>
+                  </th>
+                  <th>
+                    <div className="flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> Date
+                    </div>
+                  </th>
+                  <th className="pr-6 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.length > 0 ? (
+                  filtered.map((post) => (
+                    <tr
+                      key={post.id}
+                      className="border-b border-border last:border-b-0 hover:bg-canvas-alt/60 transition-colors"
+                    >
+                      {/* Author */}
+                      <td className="p-5">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-control bg-teal-500/10 flex items-center justify-center shrink-0">
+                            <User className="w-4 h-4 text-teal-500" />
                           </div>
-                          <div className="text-[10px] text-muted truncate max-w-[100px]">
-                            {post.author?.email}
+                          <div>
+                            <div className="font-bold text-main text-sm">
+                              {post.author?.name || "Unknown"}
+                            </div>
+                            <div className="text-[10px] text-muted truncate max-w-[100px]">
+                              {post.author?.email}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* Content */}
-                    <td className="max-w-[220px]">
-                      <p className="text-sm text-main truncate">{post.content}</p>
-                    </td>
+                      {/* Content */}
+                      <td className="max-w-[220px]">
+                        <p className="text-sm text-main truncate">{post.content}</p>
+                      </td>
 
-                    {/* Type */}
-                    <td>
-                      <TypeBadge type={post.type} />
-                    </td>
+                      {/* Type */}
+                      <td>
+                        <TypeBadge type={post.type} />
+                      </td>
 
-                    {/* Course name */}
-                    <td className="text-xs text-muted max-w-[120px] truncate">
-                      {post.courseName || "—"}
-                    </td>
+                      {/* Course name */}
+                      <td className="text-xs text-muted max-w-[120px] truncate">
+                        {post.courseName || "—"}
+                      </td>
 
-                    {/* Likes */}
-                    <td className="text-sm text-main font-semibold">{post.likes?.length ?? 0}</td>
+                      {/* Likes */}
+                      <td className="text-sm text-main font-semibold">{post.likes?.length ?? 0}</td>
 
-                    {/* Replies */}
-                    <td className="text-sm text-main font-semibold">{post.replies?.length ?? 0}</td>
+                      {/* Replies */}
+                      <td className="text-sm text-main font-semibold">
+                        {post.replies?.length ?? 0}
+                      </td>
 
-                    {/* Date */}
-                    <td className="text-xs text-muted whitespace-nowrap">
-                      {new Date(post.createdAt).toLocaleDateString("en-IN", {
-                        day: "2-digit",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </td>
+                      {/* Date */}
+                      <td className="text-xs text-muted whitespace-nowrap">
+                        {new Date(post.createdAt).toLocaleDateString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </td>
 
-                    {/* Action */}
-                    <td className="pr-6 text-right">
-                      <button
-                        onClick={() => setSelected(post)}
-                        className="px-4 py-2 rounded-xl text-xs font-bold bg-teal-500/10 text-teal-400 hover:bg-teal-500 hover:text-white transition"
-                      >
-                        View
-                      </button>
+                      {/* Action */}
+                      <td className="pr-6 text-right">
+                        <button
+                          onClick={() => setSelected(post)}
+                          className="px-4 py-2 rounded-control text-xs font-bold bg-teal-500/10 text-teal-400 hover:bg-teal-500 hover:text-white transition"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="8" className="p-20 text-center text-muted">
+                      <MessageSquare className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                      No discussions found
                     </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="8" className="p-20 text-center text-muted">
-                    <MessageSquare className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                    No discussions found
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </>

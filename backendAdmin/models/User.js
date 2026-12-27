@@ -42,7 +42,7 @@ const User = sequelize.define(
       allowNull: false,
     },
     purchasedCourses: {
-      type: DataTypes.JSON,
+      type: DataTypes.JSONB,
       defaultValue: [],
     },
   },

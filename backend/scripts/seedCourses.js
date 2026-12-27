@@ -19,7 +19,8 @@ const imagesPath = path.join(__dirname, "../seeds/course_images");
 
 // 🔥 safer upload (non-blocking mindset)
 const uploadImageToCloudinary = async (imagePath, courseId) => {
-  if (!imagePath) return null;
+  if (!imagePath || process.env.DISABLE_CLOUDINARY === "true" || !process.env.CLOUDINARY_CLOUD_NAME)
+    return null;
 
   try {
     const fileName = imagePath.split("/").pop();
@@ -51,9 +52,6 @@ async function seedCourses() {
     if (process.env.NODE_ENV === "production") {
       throw new Error("❌ Seeder blocked in production");
     }
-
-    // await sequelize.sync({ force: true });
-    await sequelize.sync(); // ensures tables exist
 
     // AI_MENTOR_SAFE_COURSE_SEED_V1
     const resetRequested = process.argv.includes("--reset");

@@ -83,16 +83,28 @@ function PaymentsPage() {
       Amount: t.amount,
       Status: t.status,
     }));
+
     const csv = Papa.unparse(exportData);
     const blob = new Blob([csv], {
       type: "text/csv;charset=utf-8;",
     });
+
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "payments-report.csv";
-    link.click();
+
+    try {
+      link.href = url;
+      link.download = "payments-report.csv";
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+
     setShowExportMenu(false);
   };
+
   const exportToPDF = () => {
     const doc = new jsPDF();
     doc.setFontSize(18);
@@ -163,28 +175,28 @@ function PaymentsPage() {
   if (error) return <div className="p-10 text-center text-red-500">Error: {error}</div>;
 
   return (
-    <div className="p-6 md:p-8 space-y-6">
+    <div className="space-y-6">
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <article className="rounded-2xl border border-border p-5">
+        <article className="rounded-card border border-border bg-card shadow-card p-5">
           <p className="text-muted text-sm uppercase tracking-wider font-bold">Total Revenue</p>
-          <p className="text-4xl font-black mt-2">Rs {data.summary.totalAmount || 0}</p>
+          <p className="text-4xl font-black mt-2 text-main">Rs {data.summary.totalAmount || 0}</p>
         </article>
-        <article className="rounded-2xl border border-border p-5">
+        <article className="rounded-card border border-border bg-card shadow-card p-5">
           <p className="text-muted text-sm uppercase tracking-wider font-bold">Total Payments</p>
           <p className="text-4xl font-black mt-2 text-green-600">
             {data.summary.totalPayments || 0}
           </p>
         </article>
-        <article className="rounded-2xl border border-border p-5 opacity-50">
+        <article className="rounded-card border border-border bg-card shadow-card p-5 opacity-50">
           <p className="text-muted text-sm uppercase tracking-wider font-bold">Refunded</p>
           <p className="text-4xl font-black mt-2 text-red-600">Rs 0</p>
         </article>
       </div>
 
-      <div className="rounded-2xl border border-border bg-card overflow-hidden">
-        <div className="p-5 border-b border-border flex items-center justify-between">
-          <h3 className="text-xl font-black uppercase tracking-tight">Recent Transactions</h3>
-          <div className="flex items-center gap-3">
+      <div className="rounded-card border border-border bg-card shadow-card overflow-hidden">
+        <div className="p-5 border-b border-border flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-xl font-semibold text-main">Recent Transactions</h3>
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-[10px] font-bold text-muted bg-canvas-alt px-3 py-1 rounded-full uppercase tracking-widest">
               Live Updates
             </span>
@@ -195,7 +207,7 @@ function PaymentsPage() {
                   setShowFilterMenu((prev) => !prev);
                   setFilterType(null);
                 }}
-                className="h-11 px-5 rounded-2xl border border-border bg-card flex items-center gap-3 text-sm font-black uppercase tracking-widest text-main hover:bg-canvas-alt transition-all"
+                className="h-10 px-4 rounded-control border border-border bg-card flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-main hover:bg-canvas-alt transition-all"
               >
                 <Filter className="w-4 h-4 text-teal-500" />
                 Filter
@@ -206,8 +218,7 @@ function PaymentsPage() {
                 />
               </button>
               {showFilterMenu && (
-                <div className="absolute top-14 right-0 rounded-2xl border border-border bg-card shadow-2xl z-[400] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-                  {/* MAIN FILTER OPTIONS */}
+                <div className="absolute top-12 right-0 rounded-card border border-border bg-card shadow-lg z-[400] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
                   {!filterType && (
                     <div className="flex">
                       <button
@@ -215,98 +226,72 @@ function PaymentsPage() {
                         className="w-40 px-5 py-5 flex flex-col items-center justify-center gap-2 border-r border-border hover:bg-canvas-alt transition-all text-main"
                       >
                         <CalendarDays className="w-5 h-5 text-blue-500" />
-                        <span className="text-xs font-black uppercase tracking-widest">
-                          By Date
-                        </span>
+                        <span className="text-xs font-bold uppercase tracking-wider">By Date</span>
                       </button>
                       <button
                         onClick={() => setFilterType("amount")}
                         className="w-40 px-5 py-5 flex flex-col items-center justify-center gap-2 hover:bg-canvas-alt transition-all text-main"
                       >
                         <IndianRupee className="w-5 h-5 text-green-500" />
-                        <span className="text-xs font-black uppercase tracking-widest">
+                        <span className="text-xs font-bold uppercase tracking-wider">
                           By Amount
                         </span>
                       </button>
                     </div>
                   )}
-                  {/* DATE FILTERS */}
                   {filterType === "date" && (
                     <div className="w-64">
-                      <button
-                        onClick={() => {
-                          setActiveFilter("today");
-                          setShowFilterMenu(false);
-                        }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
-                      >
-                        Today
-                      </button>
-                      <button
-                        onClick={() => {
-                          setActiveFilter("last7days");
-                          setShowFilterMenu(false);
-                        }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
-                      >
-                        Last 7 Days
-                      </button>
-                      <button
-                        onClick={() => {
-                          setActiveFilter("thisMonth");
-                          setShowFilterMenu(false);
-                        }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
-                      >
-                        This Month
-                      </button>
+                      {[
+                        ["today", "Today"],
+                        ["last7days", "Last 7 Days"],
+                        ["thisMonth", "This Month"],
+                      ].map(([val, label]) => (
+                        <button
+                          key={val}
+                          onClick={() => {
+                            setActiveFilter(val);
+                            setShowFilterMenu(false);
+                          }}
+                          className="w-full px-5 py-3 text-left text-sm font-medium text-main hover:bg-canvas-alt transition-all"
+                        >
+                          {label}
+                        </button>
+                      ))}
                       <button
                         onClick={() => {
                           setActiveFilter("all");
                           setShowFilterMenu(false);
                         }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all border-t border-border"
+                        className="w-full px-5 py-3 text-left text-sm font-medium text-muted hover:bg-canvas-alt transition-all border-t border-border"
                       >
                         Clear Filter
                       </button>
                     </div>
                   )}
-                  {/* AMOUNT FILTERS */}
                   {filterType === "amount" && (
                     <div className="w-64">
-                      <button
-                        onClick={() => {
-                          setActiveFilter("below500");
-                          setShowFilterMenu(false);
-                        }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
-                      >
-                        Below ₹500
-                      </button>
-                      <button
-                        onClick={() => {
-                          setActiveFilter("between500And2000");
-                          setShowFilterMenu(false);
-                        }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
-                      >
-                        ₹500 - ₹2000
-                      </button>
-                      <button
-                        onClick={() => {
-                          setActiveFilter("above2000");
-                          setShowFilterMenu(false);
-                        }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
-                      >
-                        Above ₹2000
-                      </button>
+                      {[
+                        ["below500", "Below ₹500"],
+                        ["between500And2000", "₹500 - ₹2000"],
+                        ["above2000", "Above ₹2000"],
+                      ].map(([val, label]) => (
+                        <button
+                          key={val}
+                          onClick={() => {
+                            setActiveFilter(val);
+                            setShowFilterMenu(false);
+                          }}
+                          className="w-full px-5 py-3 text-left text-sm font-medium text-main hover:bg-canvas-alt transition-all"
+                        >
+                          {label}
+                        </button>
+                      ))}
                       <button
                         onClick={() => {
                           setActiveFilter("all");
                           setShowFilterMenu(false);
                         }}
-                        className="w-full px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all border-t border-border"
+                        className="w-full px-5 py-3 text-left text-sm font-medium text-muted hover:bg-canvas-alt transition-all border-t border-border"
                       >
                         Clear Filter
                       </button>
@@ -319,7 +304,7 @@ function PaymentsPage() {
             <div className="relative" ref={exportRef}>
               <button
                 onClick={() => setShowExportMenu((prev) => !prev)}
-                className="h-11 px-5 rounded-2xl border border-border bg-card flex items-center gap-3 text-sm font-black uppercase tracking-widest text-main hover:bg-canvas-alt transition-all"
+                className="h-10 px-4 rounded-control border border-border bg-card flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-main hover:bg-canvas-alt transition-all"
               >
                 <Download className="w-4 h-4 text-teal-500" />
                 Export
@@ -330,17 +315,17 @@ function PaymentsPage() {
                 />
               </button>
               {showExportMenu && (
-                <div className="absolute top-14 right-0 w-64 rounded-2xl border border-border bg-card shadow-2xl overflow-hidden z-[300] animate-in fade-in zoom-in-95 duration-200">
+                <div className="absolute top-12 right-0 w-56 rounded-card border border-border bg-card shadow-lg overflow-hidden z-[300] animate-in fade-in zoom-in-95 duration-200">
                   <button
                     onClick={exportToPDF}
-                    className="w-full flex items-center gap-3 px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
+                    className="w-full flex items-center gap-3 px-4 py-3 text-left text-sm font-medium text-main hover:bg-canvas-alt transition-all"
                   >
                     <FileText className="w-4 h-4 text-red-500" />
                     Download PDF
                   </button>
                   <button
                     onClick={exportToCSV}
-                    className="w-full flex items-center gap-3 px-5 py-4 text-left text-sm font-bold text-main hover:bg-canvas-alt transition-all"
+                    className="w-full flex items-center gap-3 px-4 py-3 text-left text-sm font-medium text-main hover:bg-canvas-alt transition-all"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-green-600" />
                     Download CSV
@@ -351,53 +336,46 @@ function PaymentsPage() {
           </div>
         </div>
 
-        <div className="divide-y divide-border/50">
+        <div className="divide-y divide-border">
           {data.transactions.length > 0 ? (
             filteredTransactions.map((t) => (
               <div
                 key={t.paymentId}
                 className="grid grid-cols-[1.5fr_1fr_auto] items-center gap-6 p-5 hover:bg-canvas-alt transition-colors"
               >
-                {/* LEFT SECTION */}
                 <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-teal-500/10 flex items-center justify-center text-teal-600 font-bold uppercase text-[10px] shrink-0">
+                  <div className="w-10 h-10 rounded-control bg-teal-500/10 flex items-center justify-center text-teal-600 font-bold uppercase text-[10px] shrink-0">
                     Pay
                   </div>
-
                   <div className="min-w-0">
-                    <p className="font-bold text-sm uppercase tracking-tight truncate">
+                    <p className="font-bold text-sm uppercase tracking-tight text-main truncate">
                       {t.userName}
                     </p>
-
-                    <p className="text-xs text-gray-500 font-medium truncate">{t.courseTitle}</p>
-
-                    <p className="text-[11px] text-gray-400 font-mono mt-1 truncate">
+                    <p className="text-xs text-muted font-medium truncate">{t.courseTitle}</p>
+                    <p className="text-[11px] text-muted font-mono mt-1 truncate">
                       TXN ID: {t.transactionId || t.paymentId}
                     </p>
                   </div>
                 </div>
 
-                {/* MIDDLE SECTION */}
                 <div className="text-center">
                   <p
                     className={`font-black text-sm ${
-                      t.status === "paid" ? "text-green-600" : "text-gray-500"
+                      t.status === "paid" ? "text-green-600" : "text-muted"
                     }`}
                   >
                     + Rs {t.amount}
                   </p>
-
-                  <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest mt-1">
+                  <p className="text-[10px] text-muted font-bold uppercase tracking-widest mt-1">
                     {t.purchaseDate ? new Date(t.purchaseDate).toLocaleDateString() : "Pending"}
                   </p>
                 </div>
 
-                {/* RIGHT SECTION */}
                 <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => handleShowDetails(t)}
-                    className="h-10 px-4 rounded-xl bg-teal-500 text-white hover:bg-teal-600 transition-colors font-semibold whitespace-nowrap"
+                    className="h-9 px-4 rounded-control bg-teal-500 text-white hover:bg-teal-600 transition-colors text-xs font-semibold whitespace-nowrap"
                   >
                     See Details
                   </button>
@@ -409,57 +387,52 @@ function PaymentsPage() {
           )}
         </div>
       </div>
+
       {/* PAYMENT DETAILS MODAL */}
       {showModal && selectedPayment && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-2xl rounded-3xl border border-border bg-card shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
-            {/* HEADER */}
-            <div className="p-6 border-b border-border bg-linear-to-r from-teal-500/5 to-transparent flex items-center justify-between">
+          <div className="w-full max-w-2xl rounded-card border border-border bg-card shadow-lg overflow-hidden animate-in zoom-in-95 duration-200">
+            {/* HEADER (flattened, no gradient) */}
+            <div className="p-6 border-b border-border bg-card flex items-center justify-between">
               <div>
-                <h2 className="text-2xl font-black uppercase tracking-tight text-main">
-                  Payment Details
-                </h2>
-                <p className="text-xs text-muted mt-1 font-medium uppercase tracking-widest">
+                <h2 className="text-xl font-bold text-main">Payment Details</h2>
+                <p className="text-xs text-muted mt-1 font-medium uppercase tracking-wider">
                   Transaction Information
                 </p>
               </div>
               <button
                 onClick={closeModal}
-                className="w-10 h-10 rounded-xl border border-border flex items-center justify-center hover:bg-red-500 hover:text-white transition-all"
+                className="w-9 h-9 rounded-control border border-border flex items-center justify-center hover:bg-red-500 hover:text-white transition-all"
               >
                 ✕
               </button>
             </div>
             {/* BODY */}
-            <div className="p-8 grid md:grid-cols-2 gap-6">
-              {/* USER */}
-              <div className="rounded-2xl border border-border bg-canvas p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-muted mb-2">
+            <div className="p-6 grid md:grid-cols-2 gap-4">
+              <div className="rounded-card border border-border bg-canvas p-4">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted mb-1">
                   User
                 </p>
-                <p className="text-lg font-bold text-main">{selectedPayment.userName}</p>
+                <p className="text-base font-bold text-main">{selectedPayment.userName}</p>
               </div>
-              {/* COURSE */}
-              <div className="rounded-2xl border border-border bg-canvas p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-muted mb-2">
+              <div className="rounded-card border border-border bg-canvas p-4">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted mb-1">
                   Course
                 </p>
-                <p className="text-lg font-bold text-main">{selectedPayment.courseTitle}</p>
+                <p className="text-base font-bold text-main">{selectedPayment.courseTitle}</p>
               </div>
-              {/* AMOUNT */}
-              <div className="rounded-2xl border border-green-500/20 bg-green-500/5 p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-green-600 mb-2">
+              <div className="rounded-card border border-green-500/20 bg-green-500/5 p-4">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-green-600 mb-1">
                   Amount
                 </p>
-                <p className="text-3xl font-black text-green-600">₹ {selectedPayment.amount}</p>
+                <p className="text-2xl font-black text-green-600">₹ {selectedPayment.amount}</p>
               </div>
-              {/* STATUS */}
-              <div className="rounded-2xl border border-border bg-canvas p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-muted mb-2">
+              <div className="rounded-card border border-border bg-canvas p-4">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted mb-1">
                   Status
                 </p>
                 <span
-                  className={`inline-flex h-8 items-center px-4 rounded-xl text-[11px] font-black uppercase tracking-widest ${
+                  className={`inline-flex h-7 items-center px-3 rounded-control text-[11px] font-bold uppercase tracking-wider ${
                     selectedPayment.status === "paid"
                       ? "bg-green-500/10 text-green-600"
                       : "bg-orange-500/10 text-orange-500"
@@ -468,21 +441,19 @@ function PaymentsPage() {
                   {selectedPayment.status}
                 </span>
               </div>
-              {/* TRANSACTION ID */}
-              <div className="md:col-span-2 rounded-2xl border border-border bg-canvas p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-muted mb-2">
+              <div className="md:col-span-2 rounded-card border border-border bg-canvas p-4">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted mb-1">
                   Transaction ID
                 </p>
                 <p className="font-mono text-sm break-all text-main">
                   {selectedPayment.transactionId || selectedPayment.paymentId}
                 </p>
               </div>
-              {/* DATE */}
-              <div className="md:col-span-2 rounded-2xl border border-border bg-canvas p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-muted mb-2">
+              <div className="md:col-span-2 rounded-card border border-border bg-canvas p-4">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted mb-1">
                   Purchase Date
                 </p>
-                <p className="font-bold text-main">
+                <p className="font-semibold text-main">
                   {selectedPayment.purchaseDate
                     ? new Date(selectedPayment.purchaseDate).toLocaleString()
                     : "Pending"}
@@ -490,10 +461,10 @@ function PaymentsPage() {
               </div>
             </div>
             {/* FOOTER */}
-            <div className="border-t border-border p-6 flex justify-end">
+            <div className="border-t border-border p-5 flex justify-end">
               <button
                 onClick={closeModal}
-                className="h-12 px-6 rounded-2xl border border-border font-black uppercase tracking-widest text-[11px] hover:bg-canvas-alt transition-all"
+                className="h-10 px-6 rounded-control border border-border font-semibold text-sm hover:bg-canvas-alt transition-all"
               >
                 Close
               </button>
@@ -501,23 +472,22 @@ function PaymentsPage() {
           </div>
         </div>
       )}
-      <div className="flex items-center justify-center gap-4 mt-6">
+
+      <div className="flex items-center justify-center gap-4">
         <button
           disabled={page === 1}
           onClick={() => setPage(page - 1)}
-          className="px-4 py-2 rounded-xl border border-border disabled:opacity-50"
+          className="h-9 px-4 rounded-control border border-border bg-card text-sm disabled:opacity-50"
         >
           Prev
         </button>
-
-        <span className="font-bold">
+        <span className="font-semibold text-sm text-main">
           Page {page} of {totalPages}
         </span>
-
         <button
           disabled={page === totalPages}
           onClick={() => setPage(page + 1)}
-          className="px-4 py-2 rounded-xl border border-border disabled:opacity-50"
+          className="h-9 px-4 rounded-control border border-border bg-card text-sm disabled:opacity-50"
         >
           Next
         </button>

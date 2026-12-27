@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import express from "express";
 import { stripePaymentLimiter } from "../middleware/rateLimiter.js";
 import { protect } from "../middleware/authMiddleware.js";
@@ -10,7 +11,7 @@ import { createPaymentSchema, paymentStatusParamsSchema } from "../schemas/payme
 
 const router = express.Router();
 
-const prodRedactPaths = ["idempotencyKey"];
+const prodRedactPaths = ["idempotencyKey", "stripeIdempotencyKey"];
 
 const log = buildLogger("PAYMENT", prodRedactPaths);
 
@@ -41,14 +42,37 @@ router.post(
           error: { code: "BAD_REQUEST", message: "Invalid course price", details: [] },
         });
       }
+      const amount = Math.round(priceValue * 100);
+      const currency = (courseRecord.currency || "inr").toLowerCase();
+      const courseTitle = courseRecord.title;
 
-      const existing = await Payment.findOne({ where: { idempotencyKey } });
+      const requestHash = createHash("sha256")
+        .update(
+          JSON.stringify({
+            gateway: "stripe",
+            courseId: courseRecord.id,
+            amount,
+            currency,
+          }),
+        )
+        .digest("hex");
+      const existing = await Payment.findOne({
+        where: {
+          userId,
+          gateway: "stripe",
+          idempotencyKey,
+        },
+      });
 
       if (existing) {
-        if (existing.userId !== userId) {
-          return res.status(403).json({
+        if (existing.requestHash !== requestHash) {
+          return res.status(409).json({
             success: false,
-            error: { code: "FORBIDDEN", message: "Unauthorized idempotency key", details: [] },
+            error: {
+              code: "IDEMPOTENCY_CONFLICT",
+              message: "Idempotency key was already used with different payment details",
+              details: [],
+            },
           });
         }
         const hasCachedPayload =
@@ -56,43 +80,122 @@ router.post(
         const isNotExpired =
           !existing.cacheExpiresAt || new Date(existing.cacheExpiresAt) > new Date();
         if (hasCachedPayload && isNotExpired && existing.status !== "failed") {
-          log.info({ idempotencyKey }, "Returning cached response for key: {idempotencyKey}");
+          log.info({ idempotencyKey }, "Returning cached checkout response");
           return res.status(200).json(existing.cachedResponse);
         }
+        if (existing.status !== "failed") {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: "PAYMENT_IN_PROGRESS",
+              message: "A payment request with this idempotency key is already being processed",
+              details: [],
+            },
+          });
+        }
       }
-
-      const amount = Math.round(priceValue * 100);
-      const currency = (courseRecord.currency || "inr").toLowerCase();
-      const courseTitle = courseRecord.title;
 
       const cacheExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
       let payment;
 
       // If a previous attempt failed, re-initialize it cleanly for retry
-      if (existing && typeof existing.update === "function") {
-        payment = existing;
-        await payment.update({
-          courseId: courseRecord.id,
-          courseTitle,
-          amount,
-          currency,
-          status: "initiated",
-          gateway: "stripe",
-          cachedResponse: {},
-          cacheExpiresAt,
-        });
+      // Atomically claim a failed payment for retry
+      if (existing) {
+        const [updatedCount] = await Payment.update(
+          {
+            stripeIdempotencyKey: randomUUID(),
+            requestHash,
+            courseId: courseRecord.id,
+            courseTitle,
+            amount,
+            currency,
+            status: "initiated",
+            cachedResponse: {},
+            cacheExpiresAt,
+          },
+          {
+            where: {
+              id: existing.id,
+              userId,
+              gateway: "stripe",
+              requestHash,
+              status: "failed",
+            },
+          },
+        );
+
+        if (updatedCount !== 1) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: "PAYMENT_IN_PROGRESS",
+              message: "Another request has already started this payment",
+              details: [],
+            },
+          });
+        }
+
+        payment = await Payment.findByPk(existing.id);
       } else {
-        payment = await Payment.create({
-          userId,
-          courseId: courseRecord.id,
-          courseTitle,
-          amount,
-          currency,
-          status: "initiated",
-          idempotencyKey,
-          gateway: "stripe",
-          cacheExpiresAt,
-        });
+        try {
+          payment = await Payment.create({
+            userId,
+            requestHash,
+            stripeIdempotencyKey: randomUUID(),
+            courseId: courseRecord.id,
+            courseTitle,
+            amount,
+            currency,
+            status: "initiated",
+            idempotencyKey,
+            gateway: "stripe",
+            cacheExpiresAt,
+          });
+        } catch (createError) {
+          if (createError.name !== "SequelizeUniqueConstraintError") {
+            throw createError;
+          }
+
+          const concurrentPayment = await Payment.findOne({
+            where: { userId, gateway: "stripe", idempotencyKey },
+          });
+
+          if (!concurrentPayment) {
+            throw createError;
+          }
+
+          if (concurrentPayment.requestHash !== requestHash) {
+            return res.status(409).json({
+              success: false,
+              error: {
+                code: "IDEMPOTENCY_CONFLICT",
+                message: "Idempotency key was already used with different payment details",
+                details: [],
+              },
+            });
+          }
+
+          const hasCachedPayload =
+            concurrentPayment.cachedResponse &&
+            Object.keys(concurrentPayment.cachedResponse).length > 0;
+
+          const isNotExpired =
+            !concurrentPayment.cacheExpiresAt ||
+            new Date(concurrentPayment.cacheExpiresAt) > new Date();
+
+          if (hasCachedPayload && isNotExpired && concurrentPayment.status !== "failed") {
+            return res.status(200).json(concurrentPayment.cachedResponse);
+          }
+
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: "PAYMENT_IN_PROGRESS",
+              message: "Another request has already started this payment",
+              details: [],
+            },
+          });
+        }
       }
 
       const successUrl = `${process.env.FRONTEND_URL}/success?courseId=${courseRecord.id}&title=${encodeURIComponent(courseTitle)}`;
@@ -100,32 +203,34 @@ router.post(
       // Wrap gateway call so failure guarantees status: "failed"
       let session;
       try {
-        session = await paymentGatewayServices.createStripeCheckoutSession({
-          payment_method_types: ["card"],
-          mode: "payment",
-          line_items: [
-            {
-              price_data: {
-                currency,
-                product_data: { name: courseTitle },
-                unit_amount: amount,
+        session = await paymentGatewayServices.createStripeCheckoutSession(
+          {
+            payment_method_types: ["card"],
+            mode: "payment",
+            line_items: [
+              {
+                price_data: {
+                  currency,
+                  product_data: { name: courseTitle },
+                  unit_amount: amount,
+                },
+                quantity: 1,
               },
-              quantity: 1,
+            ],
+            metadata: {
+              courseId: courseRecord.id.toString(),
+              courseTitle,
+              userId: userId.toString(),
+              paymentId: payment.id,
+              idempotencyKey,
             },
-          ],
-          metadata: {
-            courseId: courseRecord.id.toString(),
-            courseTitle,
-            userId: userId.toString(),
-            paymentId: payment.id,
-            idempotencyKey,
+            success_url: successUrl,
+            cancel_url: `${process.env.FRONTEND_URL}/courses`,
           },
-          success_url: successUrl,
-          cancel_url: `${process.env.FRONTEND_URL}/courses`,
-        });
+          payment.stripeIdempotencyKey,
+        );
       } catch (stripeErr) {
         await payment.update({ status: "failed" });
-        log.error({ err: stripeErr }, "Stripe checkout session creation failed");
         throw stripeErr;
       }
 
@@ -139,7 +244,7 @@ router.post(
 
       return res.status(200).json(cachedResponse);
     } catch (error) {
-      log.error({ err: error }, " Stripe Error:");
+      log.error({ err: error }, "Stripe checkout failed");
       return res.status(500).json({
         success: false,
         error: { code: "INTERNAL_SERVER_ERROR", message: "Internal Server Error", details: [] },
@@ -192,7 +297,7 @@ router.get(
         createdAt: payment.createdAt,
       });
     } catch (error) {
-      log.error({ err: error }, " Payment Status Error:");
+      log.error({ err: error }, "Payment status failed");
       return res.status(500).json({
         success: false,
         error: { code: "INTERNAL_SERVER_ERROR", message: "Internal Server Error", details: [] },

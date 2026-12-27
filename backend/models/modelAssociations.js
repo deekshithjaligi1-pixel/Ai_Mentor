@@ -1,4 +1,4 @@
-import Course from "./Course.js";
+﻿import Course from "./Course.js";
 import Module from "./Module.js";
 import Lesson from "./Lesson.js";
 import LessonContent from "./LessonContent.js";
@@ -8,6 +8,8 @@ import AIVideo from "./AIVideo.js";
 import CalendarTask from "./CalendarTask.js";
 import CourseFeedback from "./CourseFeedback.js";
 import FlashcardDeck from "./FlashcardDeck.js";
+import QuizAttempt from "./QuizAttempt.js";
+import CourseWishlist from "./CourseWishlist.js";
 
 /* ======================
    COURSE → MODULE
@@ -136,13 +138,23 @@ CourseFeedback.belongsTo(User, {
   foreignKey: "userId",
 });
 
+/* ======================
+   USER → FLASHCARD DECK
+====================== */
+
 User.hasMany(FlashcardDeck, {
   foreignKey: "userId",
   as: "flashcardDecks",
   onDelete: "CASCADE",
 });
 
-FlashcardDeck.belongsTo(User, { foreignKey: "userId" });
+FlashcardDeck.belongsTo(User, {
+  foreignKey: "userId",
+});
+
+/* ======================
+   COURSE → FLASHCARD DECK
+====================== */
 
 Course.hasMany(FlashcardDeck, {
   foreignKey: "courseId",
@@ -150,7 +162,13 @@ Course.hasMany(FlashcardDeck, {
   onDelete: "CASCADE",
 });
 
-FlashcardDeck.belongsTo(Course, { foreignKey: "courseId" });
+FlashcardDeck.belongsTo(Course, {
+  foreignKey: "courseId",
+});
+
+/* ======================
+   LESSON → FLASHCARD DECK
+====================== */
 
 Lesson.hasMany(FlashcardDeck, {
   foreignKey: "lessonId",
@@ -158,7 +176,61 @@ Lesson.hasMany(FlashcardDeck, {
   onDelete: "CASCADE",
 });
 
-FlashcardDeck.belongsTo(Lesson, { foreignKey: "lessonId" });
+FlashcardDeck.belongsTo(Lesson, {
+  foreignKey: "lessonId",
+});
+
+/* ======================
+   USER → COURSE WISHLIST
+====================== */
+
+User.hasMany(CourseWishlist, {
+  foreignKey: "userId",
+  as: "courseWishlists",
+  onDelete: "CASCADE",
+});
+
+CourseWishlist.belongsTo(User, {
+  foreignKey: "userId",
+});
+
+/* ======================
+   COURSE → COURSE WISHLIST
+====================== */
+
+Course.hasMany(CourseWishlist, {
+  foreignKey: "courseId",
+  as: "wishlistedBy",
+  onDelete: "CASCADE",
+});
+
+CourseWishlist.belongsTo(Course, {
+  foreignKey: "courseId",
+});
+
+/* ======================
+   USER → QUIZ ATTEMPT
+====================== */
+
+User.hasMany(QuizAttempt, {
+  foreignKey: "userId",
+  as: "quizAttempts",
+  onDelete: "CASCADE",
+});
+
+QuizAttempt.belongsTo(User, { foreignKey: "userId" });
+
+/* ======================
+   LESSON → QUIZ ATTEMPT
+====================== */
+
+Lesson.hasMany(QuizAttempt, {
+  foreignKey: "lessonId",
+  as: "quizAttempts",
+  onDelete: "CASCADE",
+});
+
+QuizAttempt.belongsTo(Lesson, { foreignKey: "lessonId" });
 
 export {
   Course,
@@ -171,4 +243,6 @@ export {
   CalendarTask,
   CourseFeedback,
   FlashcardDeck,
+  QuizAttempt,
+  CourseWishlist,
 };

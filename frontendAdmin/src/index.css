@@ -63,6 +63,10 @@
   --color-input: var(--color-input-bg);
   --color-primary: var(--color-primary);
   --color-transcript-bg: var(--color-transcript-bg);
+
+  --radius-control: 0.5rem;
+  --radius-card: 0.75rem;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 body {

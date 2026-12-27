@@ -1,11 +1,68 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ensureProfileCompleteness, formatFullName } from "../utils/userUtils.js";
+import {
+  ensureProfileCompleteness,
+  formatFullName,
+  resolveGoogleProfileNames,
+} from "../utils/userUtils.js";
 
-test("formatFullName handles missing values", () => {
+test("formatFullName handles missing values and extra whitespace", () => {
   assert.equal(formatFullName("Neeraj", "Saini"), "Neeraj Saini");
   assert.equal(formatFullName("Neeraj", undefined), "Neeraj");
   assert.equal(formatFullName(undefined, undefined), "");
+  assert.equal(formatFullName("  Asha  ", "  de   Silva "), "Asha de Silva");
+});
+
+test("resolveGoogleProfileNames normalizes whitespace and preserves precedence", () => {
+  assert.deepEqual(resolveGoogleProfileNames({ name: "  Asha   Rao " }), {
+    firstName: "Asha",
+    lastName: "Rao",
+    fullName: "Asha Rao",
+  });
+  assert.deepEqual(resolveGoogleProfileNames({ name: "\tAsha\t  de   Silva\n" }), {
+    firstName: "Asha",
+    lastName: "de Silva",
+    fullName: "Asha de Silva",
+  });
+  assert.deepEqual(resolveGoogleProfileNames({ name: "  Asha  " }), {
+    firstName: "Asha",
+    lastName: "",
+    fullName: "Asha",
+  });
+  assert.deepEqual(
+    resolveGoogleProfileNames({
+      name: "Asha Rao",
+      given_name: "Rao",
+      family_name: "Asha",
+    }),
+    {
+      firstName: "Rao",
+      lastName: "Asha",
+      fullName: "Rao Asha",
+    },
+  );
+  assert.deepEqual(
+    resolveGoogleProfileNames({
+      name: "   \t  ",
+      email: "asha.learner@example.com",
+    }),
+    {
+      firstName: "asha.learner",
+      lastName: "",
+      fullName: "asha.learner",
+    },
+  );
+  assert.deepEqual(
+    resolveGoogleProfileNames({
+      given_name: "Marie Claire",
+      name: "Marie Claire",
+    }),
+    {
+      firstName: "Marie Claire",
+      lastName: "",
+      fullName: "Marie Claire",
+    },
+  );
 });
 
 test("ensureProfileCompleteness handles missing and complete users", async () => {

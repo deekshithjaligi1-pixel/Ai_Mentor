@@ -48,3 +48,42 @@ test("change password requires current and strong new passwords", () => {
     false,
   );
 });
+
+test("admin login trims surrounding email whitespace", () => {
+  const result = adminLoginSchema.safeParse({
+    email: "  editor@example.org \t",
+    password: " password ",
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.email, "editor@example.org");
+  assert.equal(result.data.password, " password ");
+});
+
+test("admin registration trims surrounding email whitespace", () => {
+  const result = adminRegisterSchema.safeParse({
+    name: "Admin User",
+    email: "  editor@example.org ",
+    password: "StrongPass1!",
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.email, "editor@example.org");
+});
+
+test("admin login and registration reject whitespace-only and internal-space emails", () => {
+  const invalidEmails = ["   ", "edit or@example.org"];
+
+  for (const email of invalidEmails) {
+    assert.equal(adminLoginSchema.safeParse({ email, password: "password" }).success, false);
+
+    assert.equal(
+      adminRegisterSchema.safeParse({
+        name: "Admin User",
+        email,
+        password: "StrongPass1!",
+      }).success,
+      false,
+    );
+  }
+});

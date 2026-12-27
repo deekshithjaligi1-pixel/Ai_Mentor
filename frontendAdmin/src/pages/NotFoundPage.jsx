@@ -190,7 +190,7 @@ const NotFoundPage = () => {
         <div className="flex flex-col sm:flex-row gap-4">
           <button
             onClick={() => navigate("/dashboard")}
-            className="group relative inline-flex items-center justify-center gap-3 px-8 py-4 rounded-2xl bg-teal-500/10 border border-teal-500/50 text-teal-400 font-bold transition-all duration-300 hover:bg-teal-500 hover:text-white hover:scale-105 hover:shadow-[0_0_30px_rgba(20,184,166,0.4)] hover:border-teal-400 active:scale-95 uppercase tracking-wider text-xs overflow-hidden"
+            className="group relative inline-flex items-center justify-center gap-3 px-6 py-3 rounded-control bg-teal-500/10 border border-teal-500/50 text-teal-400 font-bold transition-all duration-200 hover:bg-teal-500 hover:text-white hover:border-teal-400 uppercase tracking-wider text-xs overflow-hidden"
           >
             <LayoutDashboard className="w-4 h-4 group-hover:animate-bounce relative z-10" />
             <span className="relative z-10">Go to Dashboard</span>
@@ -199,7 +199,7 @@ const NotFoundPage = () => {
 
           <button
             onClick={() => navigate(-1)}
-            className="group inline-flex items-center justify-center gap-3 px-8 py-4 rounded-2xl border border-border text-muted font-bold transition-all duration-300 hover:bg-canvas-alt hover:text-main hover:scale-105 active:scale-95 uppercase tracking-wider text-xs"
+            className="group inline-flex items-center justify-center gap-3 px-6 py-3 rounded-control border border-border text-muted font-bold transition-all duration-200 hover:bg-canvas-alt hover:text-main uppercase tracking-wider text-xs"
           >
             <Home className="w-4 h-4 relative z-10" />
             <span className="relative z-10">Go Back</span>

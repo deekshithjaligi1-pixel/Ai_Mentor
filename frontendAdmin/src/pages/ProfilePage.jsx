@@ -44,15 +44,15 @@ const ProfilePage = () => {
     `https://api.dicebear.com/8.x/initials/svg?seed=${encodeURIComponent(firstName + " " + lastName)}`;
 
   return (
-    <div className="p-8">
+    <div className="space-y-6">
       {/* Page Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-main mb-2">Profile Settings</h1>
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-bold text-main mb-1">Profile Settings</h1>
         <p className="text-sm text-muted">View your admin account information.</p>
       </div>
 
       {/* Main Profile Card */}
-      <div className="bg-card border border-border/50 rounded-2xl p-6 md:p-8 max-w-4xl shadow-sm">
+      <div className="bg-card border border-border rounded-card p-6 md:p-8 max-w-4xl shadow-card">
         <div className="flex flex-col md:flex-row gap-8 mb-6">
           {/* Left Side: Avatar & Name */}
           <div className="flex flex-col items-center min-w-[200px]">
@@ -83,7 +83,7 @@ const ProfilePage = () => {
                   type="text"
                   value={firstName}
                   readOnly
-                  className="w-full px-4 py-3 bg-transparent border border-border rounded-xl text-sm text-main opacity-80 cursor-not-allowed outline-none"
+                  className="w-full px-4 py-3 bg-transparent border border-border rounded-control text-sm text-main opacity-80 cursor-not-allowed outline-none"
                 />
               </div>
               <div className="relative">
@@ -94,7 +94,7 @@ const ProfilePage = () => {
                   type="text"
                   value={lastName}
                   readOnly
-                  className="w-full px-4 py-3 bg-transparent border border-border rounded-xl text-sm text-main opacity-80 cursor-not-allowed outline-none"
+                  className="w-full px-4 py-3 bg-transparent border border-border rounded-control text-sm text-main opacity-80 cursor-not-allowed outline-none"
                 />
               </div>
             </div>
@@ -133,13 +133,13 @@ const ProfilePage = () => {
           <div className="flex gap-3">
             <button
               disabled
-              className="px-6 py-2.5 rounded-xl border border-border bg-transparent text-muted text-sm font-bold opacity-50 cursor-not-allowed"
+              className="px-6 py-2.5 rounded-control border border-border bg-transparent text-muted text-sm font-bold opacity-50 cursor-not-allowed"
             >
               Cancel
             </button>
             <button
               disabled
-              className="px-6 py-2.5 rounded-xl bg-teal-500 text-white text-sm font-bold opacity-50 cursor-not-allowed"
+              className="px-6 py-2.5 rounded-control bg-teal-500 text-white text-sm font-bold opacity-50 cursor-not-allowed"
             >
               Save Changes
             </button>

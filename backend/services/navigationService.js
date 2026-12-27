@@ -1,27 +1,24 @@
 import { APP_ROUTES } from "./routeMap.js";
 
-export const detectNavigation = (message) => {
-  const text = message.toLowerCase();
+const destinations = new Map([
+  ...Object.entries(APP_ROUTES),
+  ["my learning", APP_ROUTES.mylearning],
+  ["course", APP_ROUTES.courses],
+  ["watch history", APP_ROUTES.history],
+  ["discussions", APP_ROUTES.community],
+  ["theme", APP_ROUTES.settings],
+  ["language", APP_ROUTES.settings],
+  ["theme in settings", APP_ROUTES.settings],
+]);
 
-  if (text.includes("preferences") || text.includes("learning goal")) {
-    return APP_ROUTES.preferences;
-  }
-
-  if (text.includes("settings") || text.includes("theme") || text.includes("language")) {
-    return APP_ROUTES.settings;
-  }
-
-  if (text.includes("profile")) {
-    return APP_ROUTES.profile;
-  }
-
-  if (text.includes("course")) {
-    return APP_ROUTES.courses;
-  }
-
-  if (text.includes("community")) {
-    return APP_ROUTES.community;
-  }
-
-  return null;
-};
+export function detectNavigation(message) {
+  const text = message
+    .toLowerCase()
+    .trim()
+    .replace(/[.!?]+$/, "");
+  if (text === "watch history") return APP_ROUTES.history;
+  const command = text.match(
+    /^(?:please )?(?:open|go to|take me to|show(?: me)?|browse|visit|change) (?:(?:my|a|the) )?(.+)$/,
+  );
+  return command ? (destinations.get(command[1]) ?? null) : null;
+}

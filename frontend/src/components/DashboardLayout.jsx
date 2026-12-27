@@ -4,11 +4,13 @@ import Header from "./Header";
 import Sidebar from "./Sidebar";
 import { useSidebar } from "../context/SidebarContext";
 import LoadingSpinner from "./common/LoadingSpinner";
+import ErrorBoundary from "./common/ErrorBoundary";
 
 const routeToPage = {
   "/dashboard": "dashboard",
   "/analytics": "analytics",
   "/courses": "courses",
+  "/saved-courses": "saved_courses",
   "/code-explainer": "code-explainer",
   "/discussions": "discussions",
   "/settings": "settings",
@@ -44,9 +46,11 @@ const DashboardLayout = () => {
           isDesktop ? (sidebarCollapsed ? "ml-18" : "ml-61.25") : ""
         }`}
       >
-        <Suspense fallback={<LoadingSpinner />}>
-          <Outlet />
-        </Suspense>
+        <ErrorBoundary key={location.pathname}>
+          <Suspense fallback={<LoadingSpinner />}>
+            <Outlet />
+          </Suspense>
+        </ErrorBoundary>
       </div>
     </div>
   );

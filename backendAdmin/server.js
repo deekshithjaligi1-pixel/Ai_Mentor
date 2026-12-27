@@ -12,6 +12,9 @@ import { securityHeaders } from "./config/securityHeaders.js";
 import requestContext from "./middleware/requestContext.js";
 
 dotenv.config();
+if (!process.env.JWT_SECRET?.trim()) {
+  throw new Error("Set JWT_SECRET before starting the admin API.");
+}
 
 const app = express();
 const shutdownController = new AbortController();

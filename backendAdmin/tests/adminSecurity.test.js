@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import jwt from "jsonwebtoken";
-import { protectAdmin } from "../middleware/adminAuthMiddleware.js";
+import { protectAdmin, superAdminOnly } from "../middleware/adminAuthMiddleware.js";
 import { adminLoginLimiter } from "../middleware/rateLimiter.js";
 import { Admin } from "../models/index.js";
 
@@ -81,6 +81,7 @@ test("adminLoginLimiter enforces rate limit after repeated requests", () => {
       adminLoginLimiter(req, res, () => {
         nextCalled = true;
       });
+
       assert.equal(nextCalled, true);
     }
 
@@ -94,4 +95,30 @@ test("adminLoginLimiter enforces rate limit after repeated requests", () => {
   } finally {
     process.env.NODE_ENV = oldEnv;
   }
+});
+
+test("superAdminOnly blocks unauthorized mutation before the controller runs", () => {
+  let nextCalled = false;
+  let responseStatus = null;
+  let responseJson = null;
+
+  const req = { admin: { role: "admin" } };
+  const res = {
+    status(code) {
+      responseStatus = code;
+      return this;
+    },
+    json(data) {
+      responseJson = data;
+      return this;
+    },
+  };
+
+  superAdminOnly(req, res, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, false);
+  assert.equal(responseStatus, 403);
+  assert.equal(responseJson.message, "This action requires superadmin privileges");
 });

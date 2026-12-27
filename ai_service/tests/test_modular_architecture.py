@@ -1,8 +1,7 @@
 import asyncio
-import json
-import os
 import sys
 from pathlib import Path
+from backend.services.job_tracker import JobStatusCache
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,26 +12,12 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from backend.schemas.jobs import (
-    GenerateLessonResponse,
-    JobStatusResponse,
-    TranscriptResponse,
-)
 from backend.schemas.lessons import (
-    ExplainCodeRequest,
-    Flashcard,
-    FlashcardRequest,
     LessonPreferences,
     LessonRequest,
-    QuizQuestion,
-    QuizRequest,
-    QuizResponse,
-    SyllabusRequest,
 )
 from backend.schemas.provider import (
     CodeExplanationResponse,
-    ProviderScriptResult,
-    SyllabusResponse,
 )
 from backend.services.job_tracker import (
     active_jobs,
@@ -40,13 +25,11 @@ from backend.services.job_tracker import (
     compute_cache_key,
     generation_cache,
     get_job_status,
-    get_transcript_content,
     init_job_processing,
     job_status,
     mark_job_failed,
     mark_job_ready,
     queue_job,
-    remove_failed_generation_cache,
     shutdown_failed_jobs,
 )
 
@@ -55,32 +38,21 @@ from backend.services.media_processor import (
     ALLOWED_CELEBRITIES,
     VIDEO_HEIGHT,
     VIDEO_WIDTH,
-    build_avatar_normalization_args,
     build_fallback_ffmpeg_args,
     build_landscape_video_filter,
-    get_celebrity_video,
 )
 from backend.services.providers.base import (
-    UNTRUSTED_INPUT_INSTRUCTION,
     serialize_user_data,
 )
 from backend.services.providers.gemini_provider import GeminiProvider
 from backend.services.providers.groq_provider import GroqProvider
 from backend.services.providers.manager import (
-    explain_code,
-    generate_flashcards,
     generate_lesson_script,
-    generate_quiz,
-    generate_syllabus,
 )
 from backend.utils.cloud_storage import (
-    configure_cloudinary,
-    upload_subtitle,
-    upload_subtitles,
     upload_video,
 )
-from backend.utils.logging_utils import log_event, short_error
-from backend.utils.subtitles import build_cues, chunk_script, get_audio_duration, write_subtitles
+from backend.utils.logging_utils import short_error
 from backend.main import app as main_app
 
 
@@ -100,6 +72,7 @@ def clean_job_cache():
 # -------------------------------------------------------------
 # 1. Schemas Validation Tests
 # -------------------------------------------------------------
+
 
 def test_lesson_preferences_forbids_extra_fields():
     with pytest.raises(ValidationError):
@@ -125,6 +98,7 @@ def test_code_explanation_response_defaults():
 # -------------------------------------------------------------
 # 2. Job Tracker Tests
 # -------------------------------------------------------------
+
 
 def test_compute_cache_key_deterministic():
     req1 = LessonRequest(course="Math", topic="Calculus", celebrity="modi")
@@ -169,6 +143,33 @@ def test_job_tracker_lifecycle():
     assert job_status[job_id]["meta"]["provider"] == "gemini"
 
 
+def test_active_job_status_survives_ttl():
+    import backend.services.job_tracker as job_tracker
+
+    job_id = "long_running_job"
+    fake_time = [0]
+    original_job_status = job_tracker.job_status
+
+    job_tracker.job_status = JobStatusCache(
+        maxsize=1000,
+        ttl=10,
+        timer=lambda: fake_time[0],
+    )
+
+    try:
+        job_tracker.queue_job(job_id)
+        job_tracker.init_job_processing(job_id)
+
+        fake_time[0] = 11
+
+        assert job_id in active_jobs
+        assert job_id in job_tracker.job_status
+        assert job_tracker.job_status[job_id]["status"] == "processing"
+    finally:
+        job_tracker.job_status = original_job_status
+        active_jobs.discard(job_id)
+
+
 def test_job_tracker_failure_clears_cache():
     job_id = "failed_job_1"
     cache_key = "fail_hash"
@@ -189,6 +190,7 @@ def test_get_job_status_not_found():
 # -------------------------------------------------------------
 # 3. Media Processor Tests
 # -------------------------------------------------------------
+
 
 def test_media_processor_constants_and_filters():
     assert ALLOWED_CELEBRITIES == {"modi", "owl", "salman", "srk"}
@@ -211,6 +213,7 @@ def test_build_fallback_ffmpeg_args_structure():
 # 4. Providers & Orchestration Tests
 # -------------------------------------------------------------
 
+
 def test_serialize_user_data_preserves_unicode():
     payload = {"greeting": "नमस्ते", "topic": "AI"}
     serialized = serialize_user_data(payload)
@@ -230,12 +233,15 @@ def test_groq_provider_instance():
 def test_manager_generate_lesson_script_fallback():
     req = LessonRequest(course="CS", topic="Sorting")
 
-    with patch(
-        "backend.services.providers.manager.gemini_provider.generate_lesson_script",
-        side_effect=RuntimeError("Gemini down"),
-    ), patch(
-        "backend.services.providers.manager.groq_provider.generate_lesson_script",
-        return_value=("Groq sorting lesson.", "groq", "llama"),
+    with (
+        patch(
+            "backend.services.providers.manager.gemini_provider.generate_lesson_script",
+            side_effect=RuntimeError("Gemini down"),
+        ),
+        patch(
+            "backend.services.providers.manager.groq_provider.generate_lesson_script",
+            return_value=("Groq sorting lesson.", "groq", "llama"),
+        ),
     ):
         script, prov, model = generate_lesson_script(req)
 
@@ -247,8 +253,11 @@ def test_manager_generate_lesson_script_fallback():
 # 5. Utils Tests
 # -------------------------------------------------------------
 
+
 def test_logging_utils():
-    err_str = short_error(ValueError("A very long error message that should be summarized cleanly."))
+    err_str = short_error(
+        ValueError("A very long error message that should be summarized cleanly.")
+    )
     assert err_str == "invalid_data"
 
 
@@ -261,6 +270,7 @@ def test_cloud_storage_handles_disabled_without_exception():
 # -------------------------------------------------------------
 # 6. Main App Endpoints Integration Tests
 # -------------------------------------------------------------
+
 
 def test_main_app_home_endpoint():
     client = TestClient(main_app)
@@ -299,6 +309,7 @@ def test_main_app_generate_lesson_endpoint():
         assert data["status"] == "Processing"
         assert "jobId" in data
         assert data["cached"] is False
+
 
 @pytest.mark.parametrize("should_fail", [False, True])
 def test_run_tracked_lesson_releases_active_job_slot(should_fail):

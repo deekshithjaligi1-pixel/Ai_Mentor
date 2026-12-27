@@ -1,5 +1,7 @@
 import { User } from "../models/index.js";
+import { sequelize } from "../config/db.js";
 import { sendServerError } from "../utils/apiError.js";
+import { recordAdminAudit } from "../services/adminAuditService.js";
 
 export const getAllUsers = async (req, res) => {
   try {
@@ -64,19 +66,46 @@ export const updateUserStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid status" });
     }
 
-    const user = await User.findByPk(id);
-    if (!user) {
-      return res.status(404).json({ success: false, message: "User not found" });
-    }
+    let user;
+    await sequelize.transaction(async (transaction) => {
+      user = await User.findByPk(id, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!user) {
+        throw new UserControllerError(404, "User not found");
+      }
 
-    user.status = status;
-    await user.save();
+      const previousStatus = user.status;
+      user.status = status;
+      await user.save({ transaction });
+      await recordAdminAudit(
+        {
+          actorId: req.admin?.id,
+          action: "user.status_changed",
+          targetType: "user",
+          targetId: user.id,
+          metadata: { previousStatus, status },
+        },
+        { transaction },
+      );
+    });
 
     res.status(200).json({ success: true, data: user });
   } catch (error) {
+    if (error instanceof UserControllerError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     return sendServerError(req, res, error, "userController.updateUserStatus");
   }
 };
+
+class UserControllerError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 export const toggleUserBlock = async (req, res) => {
   try {
     const { id } = req.params;

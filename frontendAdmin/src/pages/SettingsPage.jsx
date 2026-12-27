@@ -80,15 +80,15 @@ const SettingsPage = () => {
   };
 
   return (
-    <div className="p-8">
-      <h1 className="text-3xl font-bold text-main mb-6">Settings</h1>
+    <div className="space-y-6">
+      <h1 className="text-2xl sm:text-3xl font-bold text-main">Settings</h1>
 
-      <div className="bg-card border border-border/50 rounded-2xl p-6 max-w-xl shadow-sm">
+      <div className="bg-card border border-border rounded-card p-6 max-w-xl shadow-card">
         <h2 className="text-xl font-bold text-main mb-1">Change Password</h2>
         <p className="text-sm text-muted mb-6">Update your admin account password.</p>
 
         {isSuperAdmin ? (
-          <div className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-border/50 rounded-xl bg-canvas/50 text-center">
+          <div className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-border rounded-card bg-canvas/50 text-center">
             <ShieldAlert className="w-12 h-12 text-orange-500 mb-3 opacity-80" />
             <h3 className="text-lg font-bold text-main">Action Restricted</h3>
             <p className="text-sm text-muted mt-2 max-w-sm">
@@ -106,7 +106,7 @@ const SettingsPage = () => {
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="Enter current password"
-                  className="w-full px-4 py-2.5 pr-11 bg-canvas border border-border rounded-xl text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
+                  className="w-full px-4 py-2.5 pr-11 bg-canvas border border-border rounded-control text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
                   required
                 />
                 <button
@@ -135,7 +135,7 @@ const SettingsPage = () => {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Enter new password"
-                  className="w-full px-4 py-2.5 pr-11 bg-canvas border border-border rounded-xl text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
+                  className="w-full px-4 py-2.5 pr-11 bg-canvas border border-border rounded-control text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
                   required
                 />
                 <button
@@ -160,7 +160,7 @@ const SettingsPage = () => {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Confirm new password"
-                  className="w-full px-4 py-2.5 pr-11 bg-canvas border border-border rounded-xl text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
+                  className="w-full px-4 py-2.5 pr-11 bg-canvas border border-border rounded-control text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
                   required
                 />
                 <button
@@ -184,7 +184,7 @@ const SettingsPage = () => {
             <div className="pt-2">
               <button
                 type="submit"
-                className="w-full px-4 py-3 text-sm font-bold text-white bg-teal-500 hover:bg-teal-600 rounded-xl transition-all shadow-md hover:shadow-lg"
+                className="w-full px-4 py-3 text-sm font-bold text-white bg-teal-500 hover:bg-teal-600 rounded-control transition-all shadow-sm"
               >
                 Update Password
               </button>

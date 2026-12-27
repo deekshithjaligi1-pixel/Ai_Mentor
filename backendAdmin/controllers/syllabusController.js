@@ -1,7 +1,9 @@
 import { Course } from "../models/index.js";
 import {
+  hasSyllabus,
   persistSyllabus,
   requestSyllabus,
+  SyllabusConflictError,
   SyllabusServiceError,
 } from "../services/syllabusService.js";
 
@@ -31,6 +33,10 @@ export const generateCourseSyllabus = async (req, res) => {
     const course = await Course.findByPk(req.params.id);
     if (!course) return res.status(404).json({ message: "Course not found" });
 
+    if (await hasSyllabus(course.id)) {
+      throw new SyllabusConflictError();
+    }
+
     let data;
     try {
       data = await requestSyllabus(course, {
@@ -57,7 +63,15 @@ export const generateCourseSyllabus = async (req, res) => {
     await persistSyllabus(course.id, data);
 
     return res.json({ message: "Syllabus generated successfully", data });
-  } catch {
+  } catch (error) {
+    if (error instanceof SyllabusConflictError) {
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        message: error.message,
+        requestId: req.id,
+      });
+    }
     logSyllabusFailure(req, "PERSISTENCE_FAILURE");
     return res.status(500).json({
       success: false,

@@ -6,6 +6,8 @@ import {
   changePasswordSchema,
 } from "../schemas/adminAuthSchema.js";
 import { sendServerError } from "../utils/apiError.js";
+import { sequelize } from "../config/db.js";
+import { recordAdminAudit } from "../services/adminAuditService.js";
 
 const generateToken = (id, role) => {
   return jwt.sign({ id, role }, process.env.JWT_SECRET, { expiresIn: "30d" });
@@ -21,7 +23,7 @@ export const registerAdmin = async (req, res) => {
     });
   }
 
-  const { name, email, password } = req.body;
+  const { name, email, password } = validation.data;
 
   try {
     const adminExists = await Admin.findOne({ where: { email } });
@@ -44,7 +46,7 @@ export const loginAdmin = async (req, res) => {
     });
   }
 
-  const { email, password } = req.body;
+  const { email, password } = validation.data;
 
   try {
     const admin = await Admin.findOne({ where: { email } });
@@ -167,26 +169,51 @@ export const updateAdminStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid status" });
     }
 
-    const admin = await Admin.findByPk(id);
-    if (!admin) {
-      return res.status(404).json({ success: false, message: "Admin not found" });
-    }
+    let admin;
+    await sequelize.transaction(async (transaction) => {
+      admin = await Admin.findByPk(id, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!admin) {
+        throw new AdminStatusError(404, "Admin not found");
+      }
 
-    if (admin.id === req.admin.id) {
-      return res.status(400).json({ success: false, message: "You cannot change your own status" });
-    }
+      if (admin.id === req.admin.id) {
+        throw new AdminStatusError(400, "You cannot change your own status");
+      }
 
-    if (admin.role === "superadmin") {
-      return res
-        .status(400)
-        .json({ success: false, message: "Super admin status cannot be changed" });
-    }
+      if (admin.role === "superadmin") {
+        throw new AdminStatusError(400, "Super admin status cannot be changed");
+      }
 
-    admin.status = status;
-    await admin.save();
+      const previousStatus = admin.status;
+      admin.status = status;
+      await admin.save({ transaction });
+      await recordAdminAudit(
+        {
+          actorId: req.admin?.id,
+          action: "admin.status_changed",
+          targetType: "admin",
+          targetId: admin.id,
+          metadata: { previousStatus, status },
+        },
+        { transaction },
+      );
+    });
 
     res.status(200).json({ success: true, data: admin });
   } catch (error) {
+    if (error instanceof AdminStatusError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     return sendServerError(req, res, error, "authController.updateAdminStatus");
   }
 };
+
+class AdminStatusError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}

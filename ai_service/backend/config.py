@@ -1,9 +1,42 @@
+import math
 import os
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
+
 if not os.getenv("PYTEST_CURRENT_TEST"):
     load_dotenv(override=False)
 
+
+def get_cors_allowed_origins() -> list[str]:
+    """Read explicit browser origins when creating the application."""
+    configured = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:5174")
+    origins = []
+    for entry in configured.split(","):
+        if not entry.strip():
+            continue
+        origin = entry.strip().removesuffix("/")
+        try:
+            url = urlsplit(origin)
+            port = url.port
+        except ValueError:
+            raise ValueError("Invalid origin in CORS_ALLOWED_ORIGINS") from None
+
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or url.username is not None
+            or url.netloc.endswith(":")
+            or origin != f"{url.scheme}://{url.netloc}"
+            or any(char.isspace() or char in "*\\" for char in origin)
+        ):
+            raise ValueError("CORS_ALLOWED_ORIGINS requires explicit HTTP(S) origins")
+
+        # Browsers omit the default port from the Origin header.
+        if (url.scheme, port) in (("http", 80), ("https", 443)):
+            origin = origin.rsplit(":", 1)[0]
+        origins.append(origin.lower())
+    return origins
 
 
 def get_model_config(name: str, default: str) -> str:
@@ -11,29 +44,48 @@ def get_model_config(name: str, default: str) -> str:
     return os.getenv(name, "").strip() or default
 
 
-
 # Required: Primary AI provider
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = get_model_config("GEMINI_MODEL", "gemini-2.5-flash")
-GEMINI_EXPLAIN_MODEL = get_model_config(
-    "GEMINI_EXPLAIN_MODEL", "gemini-3.8-flash"
-)
+GEMINI_EXPLAIN_MODEL = get_model_config("GEMINI_EXPLAIN_MODEL", "gemini-3.8-flash")
 
 # Internal authentication for backend requests
 AI_SERVICE_KEY = os.getenv("AI_SERVICE_KEY")
 
 # LLM call timeout in seconds
+FFMPEG_TIMEOUT_SECONDS = int(os.getenv("FFMPEG_TIMEOUT_SECONDS", "300"))
+if FFMPEG_TIMEOUT_SECONDS < 1:
+    raise ValueError("FFMPEG_TIMEOUT_SECONDS must be positive")
+
 LLM_TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "60") or "60")
+# Grace period for active jobs during service shutdown
+try:
+    JOB_SHUTDOWN_GRACE_PERIOD_SECONDS = float(os.getenv("JOB_SHUTDOWN_GRACE_PERIOD_SECONDS", "30"))
+except ValueError as exc:
+    raise ValueError(
+        "JOB_SHUTDOWN_GRACE_PERIOD_SECONDS must be a valid non-negative number."
+    ) from exc
+
+if not math.isfinite(JOB_SHUTDOWN_GRACE_PERIOD_SECONDS) or JOB_SHUTDOWN_GRACE_PERIOD_SECONDS < 0:
+    raise ValueError("JOB_SHUTDOWN_GRACE_PERIOD_SECONDS must be a valid non-negative number.")
 
 # Maximum concurrent lesson-generation jobs
 MAX_ACTIVE_LESSON_JOBS = int(os.getenv("MAX_ACTIVE_LESSON_JOBS", "2") or "2")
 
+# Suggested Retry-After delay (in seconds) for active job status polling
+try:
+    JOB_STATUS_RETRY_AFTER_SECONDS = int(
+        os.getenv("JOB_STATUS_RETRY_AFTER_SECONDS", "5").strip() or "5"
+    )
+except ValueError as exc:
+    raise ValueError("JOB_STATUS_RETRY_AFTER_SECONDS must be a positive integer.") from exc
+if JOB_STATUS_RETRY_AFTER_SECONDS < 1:
+    raise ValueError("JOB_STATUS_RETRY_AFTER_SECONDS must be a positive integer.")
+
 # Optional: Fallback AI provider
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_MODEL = get_model_config("GROQ_MODEL", "llama-3.3-70b-versatile")
-GROQ_EXPLAIN_MODEL = get_model_config(
-    "GROQ_EXPLAIN_MODEL", "openai/gpt-oss-120b"
-)
+GROQ_EXPLAIN_MODEL = get_model_config("GROQ_EXPLAIN_MODEL", "openai/gpt-oss-120b")
 
 # Optional: Cloudinary storage
 CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME")
@@ -44,25 +96,29 @@ CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET")
 DID_API_KEY = os.getenv("DID_API_KEY")
 DID_API_URL = os.getenv("DID_API_URL", "https://api.d-id.com")
 DID_SOURCE_URL = os.getenv("DID_SOURCE_URL")
+# Maximum avatar video download size in bytes (defaults to 100 MB).
+# Limits incoming D-ID avatar video downloads to prevent memory exhaustion and disk overflow.
+MAX_AVATAR_DOWNLOAD_BYTES = int(
+    os.getenv("MAX_AVATAR_DOWNLOAD_BYTES", str(100 * 1024 * 1024)) or str(100 * 1024 * 1024)
+)
 
 GROQ_ENABLED = bool(GROQ_API_KEY)
 
-CLOUDINARY_ENABLED = all([
-    CLOUDINARY_CLOUD_NAME,
-    CLOUDINARY_API_KEY,
-    CLOUDINARY_API_SECRET,
-])
+CLOUDINARY_ENABLED = all(
+    [
+        CLOUDINARY_CLOUD_NAME,
+        CLOUDINARY_API_KEY,
+        CLOUDINARY_API_SECRET,
+    ]
+)
 
 # Optional: RAG settings
-# Feature flag to enable or disable RAG functionality
 RAG_ENABLED = os.getenv("RAG_ENABLED", "false").strip().lower() in ("true", "1", "yes")
 
-# Embedding model and vector dimensions
 RAG_EMBEDDING_MODEL = os.getenv("RAG_EMBEDDING_MODEL") or "text-embedding-004"
 RAG_EMBEDDING_DIMENSIONS = int(os.getenv("RAG_EMBEDDING_DIMENSIONS", "768") or "768")
 RAG_EMBEDDING_BATCH_SIZE = int(os.getenv("RAG_EMBEDDING_BATCH_SIZE", "32") or "32")
 
-# Retrieval search parameters
 RAG_TOP_K = int(os.getenv("RAG_TOP_K", "4") or "4")
 RAG_MAX_TOP_K = int(os.getenv("RAG_MAX_TOP_K", "10") or "10")
 RAG_SIMILARITY_THRESHOLD = float(os.getenv("RAG_SIMILARITY_THRESHOLD", "0.7") or "0.7")
@@ -71,7 +127,23 @@ RAG_SIMILARITY_THRESHOLD = float(os.getenv("RAG_SIMILARITY_THRESHOLD", "0.7") or
 RAG_CHUNK_SIZE = int(os.getenv("RAG_CHUNK_SIZE", "1000") or "1000")
 RAG_CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP", "200") or "200")
 RAG_MAX_CONTEXT_SIZE = int(os.getenv("RAG_MAX_CONTEXT_SIZE", "4000") or "4000")
-RAG_MAX_UPLOAD_BYTES = int(os.getenv("RAG_MAX_UPLOAD_BYTES", "10485760") or "10485760")  # 10 MB default
+RAG_MAX_UPLOAD_BYTES = int(os.getenv("RAG_MAX_UPLOAD_BYTES", "10485760") or "10485760")
+
+# PDF extraction safety limits
+PDF_MAX_BYTES = int(os.getenv("PDF_MAX_BYTES", "10485760"))
+PDF_MAX_PAGES = int(os.getenv("PDF_MAX_PAGES", "50"))
+PDF_TIMEOUT_SECONDS = float(os.getenv("PDF_TIMEOUT_SECONDS", "10"))
+
+
+def validate_rag_service_key():
+    if RAG_ENABLED:
+        service_key = (AI_SERVICE_KEY or "").strip()
+
+        if not service_key or service_key.lower() == "your_internal_ai_service_key":
+            raise ValueError(
+                "AI_SERVICE_KEY must be configured with a valid, "
+                "non-placeholder value when RAG_ENABLED is true."
+            )
 
 
 def validate_config():
@@ -81,17 +153,30 @@ def validate_config():
     if MAX_ACTIVE_LESSON_JOBS < 1:
         raise ValueError("MAX_ACTIVE_LESSON_JOBS must be at least 1.")
 
+    # Avatar download limit must be positive to ensure bounds are enforced
+    if MAX_AVATAR_DOWNLOAD_BYTES <= 0:
+        raise ValueError("MAX_AVATAR_DOWNLOAD_BYTES must be greater than 0.")
+    # Validate PDF safety limits
+    if PDF_MAX_BYTES <= 0:
+        raise ValueError("PDF_MAX_BYTES must be greater than 0")
+    if PDF_MAX_PAGES <= 0:
+        raise ValueError("PDF_MAX_PAGES must be greater than 0")
+    if PDF_TIMEOUT_SECONDS <= 0:
+        raise ValueError("PDF_TIMEOUT_SECONDS must be greater than 0")
+
     # Only validate RAG settings when RAG is enabled
     if RAG_ENABLED:
+        validate_rag_service_key()
         # Embedding dimensions must be positive and within pgvector HNSW limit (max 2000)
         if RAG_EMBEDDING_DIMENSIONS <= 0:
             raise ValueError("RAG_EMBEDDING_DIMENSIONS must be greater than 0")
         if RAG_EMBEDDING_DIMENSIONS > 2000:
-            raise ValueError("RAG_EMBEDDING_DIMENSIONS exceeds pgvector limit of 2000 for HNSW index")
+            raise ValueError(
+                "RAG_EMBEDDING_DIMENSIONS exceeds pgvector limit of 2000 for HNSW index"
+            )
         if RAG_EMBEDDING_BATCH_SIZE <= 0:
             raise ValueError("RAG_EMBEDDING_BATCH_SIZE must be greater than 0")
 
-        # Retrieval limits: top_k cannot exceed max_top_k
         if RAG_TOP_K <= 0:
             raise ValueError("RAG_TOP_K must be greater than 0")
         if RAG_MAX_TOP_K <= 0:
@@ -99,7 +184,6 @@ def validate_config():
         if RAG_TOP_K > RAG_MAX_TOP_K:
             raise ValueError("RAG_TOP_K cannot exceed RAG_MAX_TOP_K")
 
-        # Chunking rules: overlap must be non-negative and smaller than chunk size
         if RAG_CHUNK_SIZE <= 0:
             raise ValueError("RAG_CHUNK_SIZE must be greater than 0")
         if RAG_CHUNK_OVERLAP < 0:
@@ -107,11 +191,9 @@ def validate_config():
         if RAG_CHUNK_OVERLAP >= RAG_CHUNK_SIZE:
             raise ValueError("RAG_CHUNK_OVERLAP must be less than RAG_CHUNK_SIZE")
 
-        # Similarity threshold must be between 0.0 and 1.0
         if not (0.0 <= RAG_SIMILARITY_THRESHOLD <= 1.0):
             raise ValueError("RAG_SIMILARITY_THRESHOLD must be between 0.0 and 1.0")
 
-        # Context and upload size bounds
         if RAG_MAX_CONTEXT_SIZE <= 0:
             raise ValueError("RAG_MAX_CONTEXT_SIZE must be greater than 0")
         if RAG_MAX_UPLOAD_BYTES <= 0:

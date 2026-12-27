@@ -1,3 +1,4 @@
+import { Op } from "sequelize";
 import Course from "../models/Course.js";
 import { generateCertificatePDF } from "../templates/certificateTemplate.js";
 import {
@@ -7,6 +8,70 @@ import {
   NotFoundError,
   forwardError,
 } from "../utils/error.js";
+
+const normalizeCourseId = (courseId) => {
+  if (courseId === null || courseId === undefined) return null;
+  if (typeof courseId === "string" && courseId.trim() === "") return null;
+  if (typeof courseId === "number" && !Number.isFinite(courseId)) return null;
+
+  const numericId = Number(courseId);
+  if (Number.isInteger(numericId)) {
+    return numericId;
+  }
+
+  return String(courseId);
+};
+
+const resolveTotalLessons = (dbCourse) => {
+  if (!dbCourse) {
+    return 10; // default fallback
+  }
+
+  const lessonsText = typeof dbCourse.lessons === "string" ? dbCourse.lessons : null;
+
+  if (typeof dbCourse.lessonsCount === "number" && !Number.isNaN(dbCourse.lessonsCount)) {
+    return dbCourse.lessonsCount;
+  }
+
+  if (lessonsText) {
+    const parsedFromOf = lessonsText.includes(" of ")
+      ? parseInt(lessonsText.split(" of ")[1])
+      : NaN;
+
+    const parsedFromFirst = Number.isNaN(parsedFromOf)
+      ? parseInt(lessonsText.split(" ")[0])
+      : parsedFromOf;
+
+    return Number.isNaN(parsedFromFirst) ? 0 : parsedFromFirst;
+  }
+
+  return 0;
+};
+
+const resolveCourseProgress = (pCourse, dbCourse) => {
+  const totalLessons = resolveTotalLessons(dbCourse);
+
+  const completedLessonsList = pCourse?.progress?.completedLessons || [];
+  let completedLessons = completedLessonsList.length;
+
+  // Fallback checking lessonData as users might have watchHistory.progressPercent = 100
+  const lessonData = pCourse?.progress?.lessonData || {};
+  const actualCompleted = Object.values(lessonData).filter(
+    (l) => l?.watchHistory?.progressPercent >= 95,
+  ).length;
+  if (actualCompleted > completedLessons) {
+    completedLessons = actualCompleted;
+  }
+
+  if (completedLessons > totalLessons && totalLessons > 0) {
+    completedLessons = totalLessons;
+  }
+
+  // Mark as completed
+  const isCompleted = totalLessons > 0 && completedLessons >= totalLessons;
+
+  return { totalLessons, completedLessons, isCompleted };
+};
 
 const normalizeName = (name = "") => {
   return name
@@ -40,58 +105,51 @@ export const getCertificates = async (req, res, next) => {
     const user = req.user;
     if (!user) return forwardError(next, res, new NotFoundError("User not found"));
 
-    const purchasedCourses = user.purchasedCourses || [];
-    let stats = {
+    const purchasedCourses = Array.isArray(user.purchasedCourses) ? user.purchasedCourses : [];
+    const stats = {
       totalEnrolled: purchasedCourses.length,
       completed: 0,
       certificatesEarned: 0,
       inProgress: 0,
     };
 
-    let coursesData = [];
+    if (purchasedCourses.length === 0) {
+      return res.json({ stats, courses: [] });
+    }
+
+    const courseIds = [
+      ...new Set(
+        purchasedCourses
+          .map((pCourse) => normalizeCourseId(pCourse?.courseId))
+          .filter((id) => id !== null),
+      ),
+    ];
+
+    const coursesById = new Map();
+    if (courseIds.length > 0) {
+      const dbCourses =
+        (await Course.findAll({
+          where: { id: { [Op.in]: courseIds } },
+          attributes: ["id", "title", "image", "category", "lessons", "lessonsCount"],
+        })) || [];
+
+      for (const course of dbCourses) {
+        const normalizedId = normalizeCourseId(course?.id);
+        if (normalizedId !== null) {
+          coursesById.set(normalizedId, course);
+        }
+      }
+    }
+
+    const coursesData = [];
 
     for (const pCourse of purchasedCourses) {
-      const dbCourse = await Course.findByPk(pCourse.courseId);
-
-      let totalLessons = 0;
-      if (dbCourse) {
-        const lessonsText = typeof dbCourse.lessons === "string" ? dbCourse.lessons : null;
-
-        if (typeof dbCourse.lessonsCount === "number" && !Number.isNaN(dbCourse.lessonsCount)) {
-          totalLessons = dbCourse.lessonsCount;
-        } else if (lessonsText) {
-          const parsedFromOf = lessonsText.includes(" of ")
-            ? parseInt(lessonsText.split(" of ")[1])
-            : NaN;
-
-          const parsedFromFirst = Number.isNaN(parsedFromOf)
-            ? parseInt(lessonsText.split(" ")[0])
-            : parsedFromOf;
-
-          totalLessons = Number.isNaN(parsedFromFirst) ? 0 : parsedFromFirst;
-        } else {
-          totalLessons = 0;
-        }
-      } else {
-        totalLessons = 10; // default fallback
-      }
-
-      const completedLessonsList = pCourse.progress?.completedLessons || [];
-      let completedLessons = completedLessonsList.length;
-
-      // Fallback checking lessonData as users might have watchHistory.progressPercent = 100
-      const lessonData = pCourse.progress?.lessonData || {};
-      let actualCompleted = Object.values(lessonData).filter(
-        (l) => l.watchHistory?.progressPercent >= 95,
-      ).length;
-      if (actualCompleted > completedLessons) {
-        completedLessons = actualCompleted;
-      }
-
-      if (completedLessons > totalLessons && totalLessons > 0) completedLessons = totalLessons;
-
-      // Mark as completed
-      const isCompleted = totalLessons > 0 && completedLessons >= totalLessons;
+      const normalizedId = normalizeCourseId(pCourse?.courseId);
+      const dbCourse = normalizedId !== null ? coursesById.get(normalizedId) : undefined;
+      const { totalLessons, completedLessons, isCompleted } = resolveCourseProgress(
+        pCourse,
+        dbCourse,
+      );
 
       if (isCompleted) {
         stats.completed++;
@@ -101,8 +159,8 @@ export const getCertificates = async (req, res, next) => {
       }
 
       coursesData.push({
-        courseId: pCourse.courseId,
-        courseTitle: pCourse.courseTitle || dbCourse?.title || "Unknown Course",
+        courseId: pCourse?.courseId,
+        courseTitle: pCourse?.courseTitle || dbCourse?.title || "Unknown Course",
         courseImage: dbCourse?.image || null,
         category: dbCourse?.category || "General",
         isCompleted,
@@ -113,7 +171,6 @@ export const getCertificates = async (req, res, next) => {
 
     res.json({ stats, courses: coursesData });
   } catch (err) {
-    console.error("Error fetching certificates:", err);
     return forwardError(
       next,
       res,
@@ -124,6 +181,7 @@ export const getCertificates = async (req, res, next) => {
         [],
         err?.message || "Certificate lookup failed",
       ),
+      err,
     );
   }
 };
@@ -155,41 +213,7 @@ export const generateCertificate = async (req, res, next) => {
 
     const dbCourse = await Course.findByPk(courseId);
 
-    let totalLessons = 0;
-    if (dbCourse) {
-      const lessonsText = typeof dbCourse.lessons === "string" ? dbCourse.lessons : null;
-
-      if (typeof dbCourse.lessonsCount === "number" && !Number.isNaN(dbCourse.lessonsCount)) {
-        totalLessons = dbCourse.lessonsCount;
-      } else if (lessonsText) {
-        const parsedFromOf = lessonsText.includes(" of ")
-          ? parseInt(lessonsText.split(" of ")[1])
-          : NaN;
-        const parsedFromFirst = Number.isNaN(parsedFromOf)
-          ? parseInt(lessonsText.split(" ")[0])
-          : parsedFromOf;
-        totalLessons = Number.isNaN(parsedFromFirst) ? 0 : parsedFromFirst;
-      } else {
-        totalLessons = 0;
-      }
-    } else {
-      totalLessons = 10;
-    }
-
-    const completedLessonsList = pCourse.progress?.completedLessons || [];
-    let completedLessons = completedLessonsList.length;
-
-    const lessonData = pCourse.progress?.lessonData || {};
-    let actualCompleted = Object.values(lessonData).filter(
-      (l) => l.watchHistory?.progressPercent >= 95,
-    ).length;
-    if (actualCompleted > completedLessons) {
-      completedLessons = actualCompleted;
-    }
-
-    if (completedLessons > totalLessons && totalLessons > 0) completedLessons = totalLessons;
-
-    const isCompleted = totalLessons > 0 && completedLessons >= totalLessons;
+    const { isCompleted } = resolveCourseProgress(pCourse, dbCourse);
 
     if (!isCompleted) {
       return forwardError(
@@ -215,7 +239,6 @@ export const generateCertificate = async (req, res, next) => {
     res.setHeader("Content-Disposition", `attachment; filename=Certificate_${courseId}.pdf`);
     res.send(Buffer.from(pdfBytes));
   } catch (err) {
-    console.error("Error generating certificate pdf:", err);
     return forwardError(
       next,
       res,
@@ -226,6 +249,7 @@ export const generateCertificate = async (req, res, next) => {
         [],
         err?.message || "Certificate generation failed",
       ),
+      err,
     );
   }
 };

@@ -25,8 +25,10 @@ const getRazorpay = () => {
 };
 
 export const paymentGatewayServices = {
-  createStripeCheckoutSession(options) {
-    return getStripe().checkout.sessions.create(options);
+  createStripeCheckoutSession(options, idempotencyKey) {
+    return getStripe().checkout.sessions.create(options, {
+      idempotencyKey,
+    });
   },
   createRazorpayOrder(options) {
     return getRazorpay().orders.create(options);

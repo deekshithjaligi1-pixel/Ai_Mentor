@@ -11,11 +11,12 @@ import {
   Search,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import ThemeToggle from "../components/common/ThemeToggle";
 import { useSidebar } from "../context/SidebarContext";
 import { useTranslation } from "react-i18next";
 import NotificationItem from "../components/common/NotificationItem";
+import Modal from "./common/Modal";
 import LoadingSpinner from "./common/LoadingSpinner";
 import {
   fetchNotifications,
@@ -23,8 +24,15 @@ import {
   markAllAsReadApi,
   clearAllNotificationsApi,
 } from "../service/notificationService";
+import { fetchCourseCatalog, fetchMyCourseCatalog, fetchCourseLessons } from "../lib/api";
 import toast from "react-hot-toast";
+import CommandPalette from "./command/CommandPalette";
+const getCourseId = (course) => course?.id || course?._id;
 
+const getSearchData = (response) => response?.courses || response?.data?.courses || [];
+
+const getLearningData = (response) =>
+  response?.courseData || response?.data?.courseData || response?.data || response;
 const Header = () => {
   const { t } = useTranslation();
   const { sidebarOpen, setSidebarOpen, sidebarCollapsed } = useSidebar();
@@ -36,6 +44,204 @@ const Header = () => {
   const notificationRef = useRef(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [selectedSearchIndex, setSelectedSearchIndex] = useState(0);
+  const commandPaletteTriggerRef = useRef(null);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [searchResults, setSearchResults] = useState({
+    courses: [],
+    lessons: [],
+  });
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [enrolledCourseIds, setEnrolledCourseIds] = useState([]);
+  const searchRef = useRef(null);
+  const lessonCacheRef = useRef(new Map());
+  const searchRequestRef = useRef(0);
+
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        const target = event.target;
+        const isTyping =
+          target instanceof HTMLElement &&
+          (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+        if (isTyping || !isAuthenticated) return;
+
+        event.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    const query = globalSearch.trim();
+    const requestId = ++searchRequestRef.current;
+    if (!isAuthenticated || query.length < 2) {
+      setSearchResults({ courses: [], lessons: [] });
+      setSearchLoading(false);
+      setSearchError("");
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        setSearchLoading(true);
+        setSearchError("");
+
+        const [courseResponse, myCourseResponse] = await Promise.all([
+          fetchCourseCatalog({ q: query, page: 1, limit: 5 }),
+          fetchMyCourseCatalog({ page: 1, limit: 20 }),
+        ]);
+
+        if (requestId !== searchRequestRef.current) return;
+
+        const courses = getSearchData(courseResponse);
+        const myCourses = getSearchData(myCourseResponse);
+        setEnrolledCourseIds(myCourses.map(getCourseId).filter(Boolean));
+        const lessonResults = [];
+
+        await Promise.all(
+          myCourses.map(async (course) => {
+            const courseId = getCourseId(course);
+            if (!courseId) return;
+
+            try {
+              let learningData = lessonCacheRef.current.get(courseId);
+
+              if (!learningData) {
+                const response = await fetchCourseLessons(courseId);
+                learningData = getLearningData(response);
+                lessonCacheRef.current.set(courseId, learningData);
+              }
+
+              const modules = learningData?.modules || [];
+
+              modules.forEach((module) => {
+                (module.lessons || []).forEach((lesson) => {
+                  if (lesson?.title?.toLowerCase().includes(query.toLowerCase())) {
+                    lessonResults.push({
+                      ...lesson,
+                      courseId,
+                      courseTitle: course.title || course.name || "Course",
+                    });
+                  }
+                });
+              });
+            } catch (error) {
+              console.error(`Failed to search lessons in course ${courseId}:`, error);
+            }
+          }),
+        );
+
+        if (requestId !== searchRequestRef.current) return;
+        setSelectedSearchIndex(0);
+        setSearchResults({
+          courses,
+          lessons: lessonResults.slice(0, 8),
+        });
+      } catch (error) {
+        if (requestId !== searchRequestRef.current) return;
+
+        console.error("Global search failed:", error);
+        setSearchError("Unable to search right now. Please try again.");
+        setSearchResults({ courses: [], lessons: [] });
+      } finally {
+        if (requestId === searchRequestRef.current) {
+          setSearchLoading(false);
+        }
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [globalSearch, isAuthenticated]);
+
+  const handleCourseResult = (course) => {
+    const courseId = getCourseId(course);
+    if (!courseId) return;
+
+    const isEnrolled =
+      enrolledCourseIds.some((id) => String(id) === String(courseId)) ||
+      (user?.purchasedCourses || []).some(
+        (item) => String(item?.courseId || item?.id || item) === String(courseId),
+      );
+
+    setSearchOpen(false);
+    setGlobalSearch("");
+
+    navigate(isEnrolled ? `/learning/${courseId}` : `/course-preview/${courseId}`);
+  };
+
+  const handleLessonResult = (lesson) => {
+    const lessonId = lesson?.id || lesson?._id;
+
+    if (!lesson?.courseId || !lessonId) return;
+
+    setSearchOpen(false);
+    setGlobalSearch("");
+
+    navigate(`/learning/${lesson.courseId}`, {
+      state: { lessonId },
+    });
+  };
+
+  const searchItems = [
+    ...searchResults.courses.map((course) => ({
+      type: "course",
+      data: course,
+    })),
+    ...searchResults.lessons.map((lesson) => ({
+      type: "lesson",
+      data: lesson,
+    })),
+  ];
+
+  const handleSearchKeyDown = (event) => {
+    if (!searchOpen || globalSearch.trim().length < 2) return;
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSelectedSearchIndex((prev) => (searchItems.length ? (prev + 1) % searchItems.length : 0));
+    }
+
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSelectedSearchIndex((prev) =>
+        searchItems.length ? (prev - 1 + searchItems.length) % searchItems.length : 0,
+      );
+    }
+
+    if (event.key === "Enter" && searchItems[selectedSearchIndex]) {
+      event.preventDefault();
+
+      const selected = searchItems[selectedSearchIndex];
+
+      if (selected.type === "course") {
+        handleCourseResult(selected.data);
+      } else {
+        handleLessonResult(selected.data);
+      }
+    }
+  };
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === "Escape" && searchOpen) {
+        setSearchOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [searchOpen]);
 
   // Notifications State
   const [notifications, setNotifications] = useState([]);
@@ -111,6 +317,8 @@ const Header = () => {
   // Bahar click karne par dropdown band karne ka logic
   useEffect(() => {
     const handleClickOutside = (event) => {
+      // Keep the logout trigger mounted until the confirmation dialog returns focus.
+      if (event.target.closest("dialog[data-learner-modal]")) return;
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setDropdownOpen(false);
       }
@@ -118,6 +326,9 @@ const Header = () => {
         setNotifOpen(false);
       }
 
+      if (searchRef.current && !searchRef.current.contains(event.target)) {
+        setSearchOpen(false);
+      }
       if (
         window.innerWidth < 1024 &&
         !dropdownRef.current?.contains(event.target) &&
@@ -181,17 +392,120 @@ const Header = () => {
               )}
             </button>
 
-            {/* Search Bar */}
-            <div className="relative hidden w-full max-w-lg md:block transition-all duration-300">
-              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                <Search className="h-[18px] w-[18px] text-muted-foreground opacity-70" />
+            {/* Command Palette Trigger */}
+            {/* Global Course and Lesson Search */}
+            {isAuthenticated && (
+              <div className="relative w-full max-w-lg" ref={searchRef}>
+                <div className="flex items-center gap-3 rounded-2xl border border-border/80 bg-canvas-alt/50 px-3.5 py-2.5 shadow-sm focus-within:border-[#2f5cc4]/50 focus-within:ring-2 focus-within:ring-[#2f5cc4]/20">
+                  <Search className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
+
+                  <input
+                    type="search"
+                    value={globalSearch}
+                    onKeyDown={handleSearchKeyDown}
+                    onChange={(event) => {
+                      setGlobalSearch(event.target.value);
+                      setSelectedSearchIndex(0);
+                      setSearchOpen(true);
+                    }}
+                    onFocus={() => setSearchOpen(true)}
+                    placeholder="Search courses and lessons..."
+                    aria-label="Search courses and lessons"
+                    aria-expanded={searchOpen}
+                    className="min-w-0 flex-1 bg-transparent text-sm text-main outline-none placeholder:text-muted-foreground"
+                  />
+
+                  {searchLoading && <span className="text-xs text-muted">Searching...</span>}
+
+                  <button
+                    type="button"
+                    ref={commandPaletteTriggerRef}
+                    onClick={() => setCommandPaletteOpen(true)}
+                    aria-label="Open command palette"
+                    className="shrink-0 rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground hover:bg-canvas"
+                  >
+                    Ctrl K
+                  </button>
+                </div>
+
+                {searchOpen && globalSearch.trim().length >= 2 && (
+                  <div className="absolute left-0 right-0 top-full z-[120] mt-2 max-h-[min(70vh,480px)] overflow-y-auto rounded-2xl border border-border bg-card shadow-xl">
+                    {searchLoading && (
+                      <div className="p-4 text-center text-sm text-muted">
+                        Searching courses and lessons...
+                      </div>
+                    )}
+
+                    {!searchLoading && searchError && (
+                      <div className="p-4 text-center text-sm text-red-500">{searchError}</div>
+                    )}
+
+                    {!searchLoading && !searchError && (
+                      <>
+                        {searchResults.courses.length > 0 && (
+                          <div className="p-2">
+                            <p className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-muted">
+                              Courses
+                            </p>
+
+                            {searchResults.courses.map((course) => (
+                              <button
+                                key={getCourseId(course)}
+                                type="button"
+                                onClick={() => handleCourseResult(course)}
+                                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-canvas-alt"
+                              >
+                                <Search className="h-4 w-4 shrink-0 text-muted" />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm font-semibold text-main">
+                                    {course.title || course.name || "Untitled course"}
+                                  </span>
+                                  <span className="text-xs text-muted">Course</span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {searchResults.lessons.length > 0 && (
+                          <div className="border-t border-border/60 p-2">
+                            <p className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-muted">
+                              Lessons
+                            </p>
+
+                            {searchResults.lessons.map((lesson) => (
+                              <button
+                                key={`${lesson.courseId}-${lesson.id || lesson._id}`}
+                                type="button"
+                                onClick={() => handleLessonResult(lesson)}
+                                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-canvas-alt"
+                              >
+                                <Search className="h-4 w-4 shrink-0 text-muted" />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm font-semibold text-main">
+                                    {lesson.title}
+                                  </span>
+                                  <span className="block truncate text-xs text-muted">
+                                    {lesson.courseTitle}
+                                  </span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {searchResults.courses.length === 0 &&
+                          searchResults.lessons.length === 0 && (
+                            <p className="p-5 text-center text-sm text-muted">
+                              No courses or lessons found.
+                            </p>
+                          )}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
-              <input
-                type="text"
-                placeholder="Search mentors, topics, or projects..."
-                className="block w-full pl-10 pr-4 py-2.5 border border-border/80 rounded-2xl leading-5 bg-canvas-alt/50 text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#2f5cc4]/30 focus:border-[#2f5cc4]/50 sm:text-sm transition-all shadow-sm"
-              />
-            </div>
+            )}
           </div>
 
           {/* Action Buttons & Profile */}
@@ -372,26 +686,28 @@ const Header = () => {
                     </div>
 
                     <div className="p-2 text-left">
-                      <button
-                        onClick={() => {
-                          navigate("/settings");
-                          setDropdownOpen(false);
-                        }}
-                        className="group flex w-full items-center rounded-xl px-3 py-2.5 text-sm font-semibold text-main transition-colors hover:bg-blue-500/10 hover:text-blue-600 dark:hover:text-blue-300"
+                      <Link
+                        to="/settings"
+                        onClick={() => setDropdownOpen(false)}
+                        className="group flex w-full items-center rounded-xl px-3 py-2.5 text-sm font-semibold text-main transition-colors hover:bg-blue-500/10 hover:text-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3867D6] dark:hover:text-blue-300"
                       >
-                        <User className="mr-3 w-4 h-4 group-hover:scale-110 transition-transform" />{" "}
+                        <User
+                          className="mr-3 w-4 h-4 group-hover:scale-110 transition-transform"
+                          aria-hidden="true"
+                        />{" "}
                         {t("nav.profile")}
-                      </button>
-                      <button
-                        onClick={() => {
-                          navigate("/settings");
-                          setDropdownOpen(false);
-                        }}
-                        className="group mt-1 flex w-full items-center rounded-xl px-3 py-2.5 text-sm font-semibold text-main transition-colors hover:bg-blue-500/10 hover:text-blue-600 dark:hover:text-blue-300"
+                      </Link>
+                      <Link
+                        to="/settings"
+                        onClick={() => setDropdownOpen(false)}
+                        className="group mt-1 flex w-full items-center rounded-xl px-3 py-2.5 text-sm font-semibold text-main transition-colors hover:bg-blue-500/10 hover:text-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3867D6] dark:hover:text-blue-300"
                       >
-                        <Settings className="mr-3 w-4 h-4 group-hover:rotate-45 transition-transform" />{" "}
+                        <Settings
+                          className="mr-3 w-4 h-4 group-hover:rotate-45 transition-transform"
+                          aria-hidden="true"
+                        />{" "}
                         {t("nav.settings")}
-                      </button>
+                      </Link>
 
                       <div className="my-2 border-t border-border/50 mx-2" />
 
@@ -410,11 +726,22 @@ const Header = () => {
           </div>
         </div>
       </header>
+      <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} />
       {showLogoutConfirm && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm ui-overlay-motion">
+        <Modal
+          open={showLogoutConfirm}
+          onClose={() => setShowLogoutConfirm(false)}
+          labelledBy="logout-confirm-title"
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm ui-overlay-motion"
+        >
           <div className="bg-card border border-border/50 rounded-[2rem] shadow-2xl p-6 sm:p-8 w-[90%] max-w-sm text-center">
             <LogOut className="w-10 h-10 text-red-500 mx-auto mb-4" />
-            <h3 className="text-sm font-black uppercase tracking-tight text-main mb-2">Logout</h3>
+            <h3
+              id="logout-confirm-title"
+              className="text-sm font-black uppercase tracking-tight text-main mb-2"
+            >
+              Logout
+            </h3>
             <p className="text-xs text-muted mb-6">Are you sure you want to logout?</p>
             <div className="flex gap-3">
               <button
@@ -431,7 +758,7 @@ const Header = () => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   );

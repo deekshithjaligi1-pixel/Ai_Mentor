@@ -5,7 +5,15 @@ process.env.NODE_ENV = "test";
 
 const { sequelize } = await import("../config/db.js");
 
+const { default: calendarTaskMigration } =
+  await import("../migrations/20261211000000-add-deleted-at-to-calendar-tasks.cjs");
+const { default: sharedSchemaMigration } =
+  await import("../migrations/20261214000000-align-shared-schema.cjs");
+const { default: videoVoiceMigration } =
+  await import("../migrations/20261214010000-video-voice-key.cjs");
+
 const { Course, Module, Lesson } = await import("../models/modelAssociations.js");
+await import("../models/Admin.js");
 
 const { addModules, addLessons } = await import("../controllers/courseController.js");
 
@@ -39,9 +47,28 @@ const createResponse = () => ({
 
 before(async () => {
   await sequelize.authenticate();
+  const queryInterface = sequelize.getQueryInterface();
+  const initialTables = await queryInterface.showAllTables();
+  const hasAIVideos = initialTables.some(
+    (table) => (typeof table === "string" ? table : table.tableName).toLowerCase() === "aivideos",
+  );
+
+  // Bring an existing local test database forward before Sequelize.sync()
+  // asks PostgreSQL to create indexes that depend on voiceKey.
+  if (hasAIVideos) {
+    await videoVoiceMigration.up(queryInterface, sequelize.constructor);
+  }
 
   // Creates missing tables without dropping existing tables.
   await sequelize.sync();
+
+  // Keep the local integration schema aligned with the migrations introduced
+  // on the target branch. The test database is selected by NODE_ENV=test.
+  await sharedSchemaMigration.up(queryInterface, sequelize.constructor);
+  await videoVoiceMigration.up(queryInterface, sequelize.constructor);
+
+  // Apply only the CalendarTask migration.
+  await calendarTaskMigration.up(queryInterface, sequelize.constructor);
 });
 
 after(async () => {

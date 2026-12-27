@@ -1690,3 +1690,66 @@
     bottom: 70px;
   }
 }
+
+/* AI video generation progress steps */
+.lw-generation-steps {
+  display: grid;
+  gap: 10px;
+  width: min(100%, 430px);
+  margin: 8px auto 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.lw-generation-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #a1a1aa;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.lw-generation-steps li > span {
+  display: inline-flex;
+  flex: 0 0 25px;
+  width: 25px;
+  height: 25px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #71717a;
+  border-radius: 50%;
+  font-size: 11px;
+}
+
+.lw-generation-steps li.is-active {
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.lw-generation-steps li.is-active > span {
+  color: #fff;
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.lw-generation-steps li.is-complete {
+  color: #4ade80;
+}
+
+.lw-generation-steps li.is-complete > span {
+  color: #fff;
+  background: #16a34a;
+  border-color: #16a34a;
+}
+
+@media (max-width: 480px) {
+  .lw-generation-steps {
+    gap: 8px;
+  }
+
+  .lw-generation-steps li {
+    font-size: 11px;
+  }
+}

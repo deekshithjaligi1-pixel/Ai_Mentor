@@ -62,11 +62,11 @@ export default function ConfirmDeleteModal({
       className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
       onKeyDown={handleKeyDown}
     >
-      <div className="bg-card border border-border w-full max-w-md rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-300">
+      <div className="bg-card border border-border w-full max-w-md rounded-card shadow-lg overflow-hidden animate-in zoom-in-95 duration-300">
         {/* Header */}
         <div className="p-6 border-b border-border bg-red-500/5 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-control bg-red-500/10 border border-red-500/20 flex items-center justify-center">
               <AlertTriangle className="w-5 h-5 text-red-500" />
             </div>
             <h3 className="text-lg font-bold text-main tracking-tight">
@@ -76,7 +76,7 @@ export default function ConfirmDeleteModal({
           <button
             onClick={onClose}
             disabled={isDeleting}
-            className="w-9 h-9 rounded-xl border border-border flex items-center justify-center hover:bg-red-500 hover:text-white transition-all disabled:opacity-50"
+            className="w-9 h-9 rounded-control border border-border flex items-center justify-center hover:bg-red-500 hover:text-white transition-all disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -85,7 +85,7 @@ export default function ConfirmDeleteModal({
         {/* Body */}
         <div className="p-6 space-y-5">
           {/* Course info */}
-          <div className="p-4 rounded-2xl bg-canvas-alt border border-border">
+          <div className="p-4 rounded-card bg-canvas-alt border border-border">
             <div className="text-[10px] font-black uppercase tracking-widest text-muted mb-1">
               Course to Delete
             </div>
@@ -94,7 +94,7 @@ export default function ConfirmDeleteModal({
 
           {/* Warnings */}
           <div className="space-y-2.5">
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-red-500/5 border border-red-500/10">
+            <div className="flex items-start gap-2.5 p-3 rounded-control bg-red-500/5 border border-red-500/10">
               <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
               <p className="text-xs text-red-500 font-medium leading-relaxed">
                 This action <strong>cannot be undone</strong>. All modules, lessons, and course
@@ -103,7 +103,7 @@ export default function ConfirmDeleteModal({
             </div>
 
             {enrolledCount > 0 && (
-              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/5 border border-amber-500/10">
+              <div className="flex items-start gap-2.5 p-3 rounded-control bg-amber-500/5 border border-amber-500/10">
                 <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
                 <p className="text-xs text-amber-600 font-medium leading-relaxed">
                   <strong>
@@ -135,7 +135,7 @@ export default function ConfirmDeleteModal({
               }}
               disabled={isDeleting}
               className={`
-                w-full h-12 px-5 rounded-2xl bg-canvas border text-center font-mono font-bold text-base tracking-[0.3em] uppercase
+                w-full h-10 px-4 rounded-control bg-canvas border text-center font-mono font-bold text-base tracking-[0.3em] uppercase
                 outline-hidden transition-all
                 ${
                   confirmText === "DELETE"
@@ -153,7 +153,7 @@ export default function ConfirmDeleteModal({
               type="button"
               onClick={onClose}
               disabled={isDeleting}
-              className="flex-1 h-14 rounded-2xl border border-border font-bold uppercase tracking-widest text-[11px] hover:bg-canvas-alt transition-all disabled:opacity-50"
+              className="flex-1 h-10 rounded-control border border-border font-bold uppercase tracking-widest text-[11px] hover:bg-canvas-alt transition-all disabled:opacity-50"
             >
               Cancel
             </button>
@@ -162,11 +162,11 @@ export default function ConfirmDeleteModal({
               onClick={handleConfirm}
               disabled={!canDelete}
               className={`
-                flex-[2] h-14 rounded-2xl font-bold uppercase tracking-widest text-[11px] transition-all
+                flex-[2] h-10 rounded-control font-bold uppercase tracking-widest text-[11px] transition-all
                 flex items-center justify-center gap-2
                 ${
                   canDelete
-                    ? "bg-red-500 text-white hover:bg-red-600 shadow-xl shadow-red-500/20 cursor-pointer"
+                    ? "bg-red-500 text-white hover:bg-red-600 shadow-sm cursor-pointer"
                     : "bg-red-500/20 text-red-500/40 cursor-not-allowed"
                 }
               `}

@@ -102,6 +102,27 @@ def test_nested_preferences_are_canonicalized_for_cache_key():
     assert second["jobId"] == first["jobId"]
 
 
+def test_empty_preferences_reuse_cached_job():
+    first = generate(make_request(preferences=None))
+    second = generate(make_request(preferences={}))
+    third = generate(make_request(preferences={"focus_area": None}))
+
+    assert first["cached"] is False
+    assert second["cached"] is True
+    assert third["cached"] is True
+    assert second["jobId"] == first["jobId"]
+    assert third["jobId"] == first["jobId"]
+
+
+def test_meaningful_preferences_create_distinct_jobs():
+    first = generate(make_request(preferences={}))
+    second = generate(make_request(preferences={"focus_area": "asyncio"}))
+
+    assert first["cached"] is False
+    assert second["cached"] is False
+    assert second["jobId"] != first["jobId"]
+
+
 def test_max_active_jobs_returns_503_when_limit_reached():
     generate(make_request(topic="Job 1"))
     generate(make_request(topic="Job 2"))
@@ -142,10 +163,7 @@ def test_real_generation_failure_clears_cache_and_allows_retry():
     failed_job_id = first["jobId"]
 
     assert first["cached"] is False
-    assert any(
-        value == failed_job_id
-        for value in api.generation_cache.values()
-    )
+    assert any(value == failed_job_id for value in api.generation_cache.values())
 
     # Simulate both script-generation providers failing.
     with (
@@ -163,10 +181,7 @@ def test_real_generation_failure_clears_cache_and_allows_retry():
         asyncio.run(api.process_lesson(make_request(), failed_job_id))
 
     assert api.job_status[failed_job_id]["status"] == "failed"
-    assert not any(
-        value == failed_job_id
-        for value in api.generation_cache.values()
-    )
+    assert not any(value == failed_job_id for value in api.generation_cache.values())
 
     retry = generate(make_request())
     assert retry["cached"] is False
@@ -215,4 +230,3 @@ def test_long_topic_truncates_base_filename_and_cache():
     assert forced_result["jobId"].startswith("A" * 81 + "_")
     assert not forced_result["jobId"].startswith("A" * 82)
     assert len(forced_result["jobId"]) == 113
-

@@ -270,3 +270,121 @@ test("Google login creates a new user and rehosts the avatar through the isolate
   assert.equal(user.avatar_url, "https://cdn.test/avatar.png");
   assert.ok(saves >= 1);
 });
+
+const runMockedGoogleSignup = async (tokenOverrides) => {
+  authServices.verifyGoogleIdToken = async () => ({
+    uid: "google-id",
+    email: "asha@example.com",
+    email_verified: true,
+    ...tokenOverrides,
+  });
+
+  let createdData;
+  User.create = async (data) => {
+    createdData = data;
+    return {
+      id: "user-1",
+      role: "user",
+      bio: "",
+      purchasedCourses: [],
+      isProfileComplete: false,
+      ...data,
+      async save() {},
+    };
+  };
+
+  const { state, res } = response();
+  await googleLogin({ body: { idToken: "valid" } }, res);
+  return { state, createdData };
+};
+
+test("Google login keeps first and last names intact for padded and tabbed display names", async () => {
+  for (const rawName of ["  Asha   Rao ", "\t Asha\t\tRao \n"]) {
+    const { state, createdData } = await runMockedGoogleSignup({ name: rawName });
+    assert.equal(state.statusCode, 200);
+    assert.equal(createdData.firstName, "Asha");
+    assert.equal(createdData.lastName, "Rao");
+    assert.equal(createdData.name, "Asha Rao");
+    assert.equal(state.body.firstName, "Asha");
+    assert.equal(state.body.lastName, "Rao");
+    assert.equal(state.body.name, "Asha Rao");
+  }
+});
+
+test("Google login preserves compound surnames, non-Latin text, and single-word names", async () => {
+  const compound = await runMockedGoogleSignup({ name: "  Asha   de   Silva " });
+  assert.equal(compound.state.statusCode, 200);
+  assert.equal(compound.createdData.firstName, "Asha");
+  assert.equal(compound.createdData.lastName, "de Silva");
+  assert.equal(compound.createdData.name, "Asha de Silva");
+
+  const nonLatin = await runMockedGoogleSignup({ name: "  आशा   राव  " });
+  assert.equal(nonLatin.state.statusCode, 200);
+  assert.equal(nonLatin.createdData.firstName, "आशा");
+  assert.equal(nonLatin.createdData.lastName, "राव");
+  assert.equal(nonLatin.createdData.name, "आशा राव");
+
+  const singleWord = await runMockedGoogleSignup({ name: "  Asha  " });
+  assert.equal(singleWord.state.statusCode, 200);
+  assert.equal(singleWord.createdData.firstName, "Asha");
+  assert.equal(singleWord.createdData.lastName, "");
+  assert.equal(singleWord.createdData.name, "Asha");
+});
+
+test("Google login prefers structured provider fields over display-name order", async () => {
+  const { state, createdData } = await runMockedGoogleSignup({
+    name: "Asha Rao",
+    given_name: "Rao",
+    family_name: "Asha",
+  });
+
+  assert.equal(state.statusCode, 200);
+  assert.equal(createdData.firstName, "Rao");
+  assert.equal(createdData.lastName, "Asha");
+  assert.equal(createdData.name, "Rao Asha");
+});
+
+test("Google login keeps a returning learner's edited name intact", async () => {
+  authServices.verifyGoogleIdToken = async () => ({
+    uid: "google-id",
+    email: "returning@example.com",
+    email_verified: true,
+    name: "  Asha   Rao ",
+    given_name: "Asha",
+    family_name: "Rao",
+  });
+
+  const saveCalls = [];
+  const existingUser = {
+    id: "returning-user",
+    email: "returning@example.com",
+    firstName: "AshaEdited",
+    lastName: "Custom",
+    name: "AshaEdited Custom",
+    role: "user",
+    bio: "Learner bio",
+    avatar_url: "https://cdn.test/existing.png",
+    googleId: "google-id",
+    password: "hashed-password",
+    isProfileComplete: true,
+    purchasedCourses: [],
+    isBlocked: false,
+    async save(options) {
+      saveCalls.push(options ?? null);
+    },
+  };
+  User.findOne = async () => existingUser;
+
+  const { state, res } = response();
+  await googleLogin({ body: { idToken: "valid" } }, res);
+
+  assert.equal(state.statusCode, 200);
+  assert.equal(state.body.isNewUser, false);
+  assert.equal(existingUser.firstName, "AshaEdited");
+  assert.equal(existingUser.lastName, "Custom");
+  assert.equal(existingUser.name, "AshaEdited Custom");
+  assert.equal(state.body.firstName, "AshaEdited");
+  assert.equal(state.body.lastName, "Custom");
+  assert.equal(state.body.name, "AshaEdited Custom");
+  assert.deepEqual(saveCalls, [{ fields: ["sessions"] }]);
+});

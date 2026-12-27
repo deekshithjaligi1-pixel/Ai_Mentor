@@ -1,7 +1,7 @@
-import { createRequire } from "node:module";
+﻿import { createRequire } from "node:module";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Umzug, SequelizeStorage } from "umzug";
 import { DataTypes, QueryTypes } from "sequelize";
 import { sequelize, connectDB } from "../config/db.js";
@@ -13,11 +13,61 @@ const migrationsDir = path.resolve(currentDir, "../migrations");
 const queryInterface = sequelize.getQueryInterface();
 const ownershipTable = "MigrationOwnership";
 
-const migrationNames = [
+const PGVECTOR_MIGRATION = "20261206190000-enable-pgvector-extension.cjs";
+const QUIZ_ATTEMPT_MIGRATION = "20261223190000-create-quiz-attempts.cjs";
+const MINIMUM_PGVECTOR_VERSION = "0.5.0";
+
+const baselineNames = [
   "20250531000000-create-payment.cjs",
   "20261008190000-add-userId-to-aivideo.cjs",
   "20261008191600-add-meta-to-aivideos.cjs",
+  PGVECTOR_MIGRATION,
 ];
+
+export const rollbackMigrationNames = [
+  ...baselineNames,
+  "20261127193000-add-payment-integrity-constraints.cjs",
+  "20261211000000-add-deleted-at-to-calendar-tasks.cjs",
+  "20261214000000-align-shared-schema.cjs",
+  "20261214010000-video-voice-key.cjs",
+  QUIZ_ATTEMPT_MIGRATION,
+];
+
+/**
+ * Selects the latest versioned migration and refuses rollback if it is not
+ * in the explicitly supported rollback set.
+ */
+export function selectRollbackMigration(
+  executedMigrations,
+  eligibleNames = rollbackMigrationNames,
+) {
+  if (!Array.isArray(executedMigrations) || executedMigrations.length === 0) {
+    return null;
+  }
+
+  const latest = [...executedMigrations].sort((a, b) => a.name.localeCompare(b.name)).at(-1);
+
+  if (!eligibleNames.includes(latest.name)) {
+    throw new Error(
+      `Refusing to roll back: latest executed migration "${latest.name}" is not eligible for rollback.`,
+    );
+  }
+
+  return latest;
+}
+
+function compareVersions(actual, minimum) {
+  const a = actual.split(".").map(Number);
+  const b = minimum.split(".").map(Number);
+
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const difference = (a[i] || 0) - (b[i] || 0);
+
+    if (difference !== 0) return difference;
+  }
+
+  return 0;
+}
 
 async function ensureOwnershipTable() {
   const tables = await queryInterface.showAllTables();
@@ -60,7 +110,8 @@ async function recordOwnership(migrationName, objectType, objectName) {
     `SELECT id FROM "${ownershipTable}"
      WHERE "migrationName" = :migrationName
      AND "objectType" = :objectType
-     AND "objectName" = :objectName LIMIT 1`,
+     AND "objectName" = :objectName
+     LIMIT 1`,
     {
       replacements: { migrationName, objectType, objectName },
       type: QueryTypes.SELECT,
@@ -85,7 +136,8 @@ async function hasOwnership(migrationName, objectType, objectName) {
     `SELECT id FROM "${ownershipTable}"
      WHERE "migrationName" = :migrationName
      AND "objectType" = :objectType
-     AND "objectName" = :objectName LIMIT 1`,
+     AND "objectName" = :objectName
+     LIMIT 1`,
     {
       replacements: { migrationName, objectType, objectName },
       type: QueryTypes.SELECT,
@@ -144,8 +196,13 @@ async function showStatus() {
   }
 }
 
-async function baseline() {
-  const tables = await queryInterface.showAllTables();
+export async function baseline({
+  queryInterface: qi = queryInterface,
+  sequelizeInstance = sequelize,
+  storage = umzug.storage,
+  umzugInstance = umzug,
+} = {}) {
+  const tables = await qi.showAllTables();
 
   const tableNames = tables.map((table) =>
     (typeof table === "string" ? table : table.tableName).toLowerCase(),
@@ -155,8 +212,8 @@ async function baseline() {
     throw new Error("Baseline failed: Payments and AIVideos tables must already exist.");
   }
 
-  const payments = await queryInterface.describeTable("Payments");
-  const aiVideos = await queryInterface.describeTable("AIVideos");
+  const payments = await qi.describeTable("Payments");
+  const aiVideos = await qi.describeTable("AIVideos");
 
   const requiredPayments = [
     "id",
@@ -185,17 +242,53 @@ async function baseline() {
     }
   }
 
-  const executed = await umzug.executed();
-  const executedNames = new Set(executed.map((migration) => migration.name));
+  const [vectorExtensions] = await sequelizeInstance.query(
+    `SELECT extversion
+     FROM pg_extension
+     WHERE extname = 'vector';`,
+  );
 
-  for (const name of migrationNames) {
+  const executed = await umzugInstance.executed();
+  const executedNames = new Set(executed.map((migration) => migration.name));
+  const skippedMigrations = [];
+
+  for (const name of baselineNames) {
+    if (name === PGVECTOR_MIGRATION) {
+      if (vectorExtensions.length === 0) {
+        skippedMigrations.push(`${name}: pgvector is not installed.`);
+        continue;
+      }
+
+      const installedVersion = vectorExtensions[0].extversion;
+
+      if (compareVersions(installedVersion, MINIMUM_PGVECTOR_VERSION) < 0) {
+        skippedMigrations.push(
+          `${name}: installed version ${installedVersion} is below ${MINIMUM_PGVECTOR_VERSION}.`,
+        );
+        continue;
+      }
+
+      console.log(`[CHECKED] pgvector ${installedVersion} is installed.`);
+    }
+
     if (!executedNames.has(name)) {
-      await umzug.storage.logMigration({ name });
+      await storage.logMigration({ name });
+      executedNames.add(name);
       console.log(`[BASELINED] ${name}`);
     }
   }
 
-  console.log("\nBaseline completed successfully.");
+  if (skippedMigrations.length > 0) {
+    console.log("\nBaseline completed with skipped migrations:");
+
+    for (const skipped of skippedMigrations) {
+      console.log(`[SKIPPED] ${skipped}`);
+    }
+
+    console.log("\nSkipped migrations remain pending and must be handled separately.");
+  } else {
+    console.log("\nBaseline completed successfully.");
+  }
 }
 
 async function main() {
@@ -216,11 +309,7 @@ async function main() {
       await ensureOwnershipTable();
 
       const executedMigrations = await umzug.executed();
-
-      const lastMigration = executedMigrations
-        .filter(({ name }) => migrationNames.includes(name))
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .at(-1);
+      const lastMigration = selectRollbackMigration(executedMigrations, rollbackMigrationNames);
 
       if (!lastMigration) {
         console.log("No migrations to undo.");
@@ -240,7 +329,12 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error("Migration error:", error);
-  process.exitCode = 1;
-});
+const isDirectRun =
+  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectRun) {
+  main().catch((error) => {
+    console.error("Migration error:", error);
+    process.exitCode = 1;
+  });
+}

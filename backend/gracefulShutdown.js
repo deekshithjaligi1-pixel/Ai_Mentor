@@ -4,6 +4,7 @@ export function createGracefulShutdown({
   getServer,
   database,
   beforeClose,
+  afterDrain,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   logger = console,
   exit = (code) => process.exit(code),
@@ -54,6 +55,7 @@ export function createGracefulShutdown({
         }
 
         if (database) {
+          if (afterDrain) await afterDrain();
           await database.close();
           logger.log("Database connection closed.");
         }

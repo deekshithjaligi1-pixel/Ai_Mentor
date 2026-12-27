@@ -5,12 +5,16 @@ import { Helmet } from "react-helmet-async";
 import Header from "../components/Header";
 import { useAuth } from "../context/AuthContext";
 import API_BASE_URL from "../lib/api";
-import { Play, ChevronDown, ChevronUp, X } from "lucide-react";
+import { Play, ChevronDown, ChevronUp, X, Bookmark } from "lucide-react";
 import toast from "react-hot-toast";
 import { getErrorMessage } from "../lib/errorHandling.js";
 import { loadRazorpayScript } from "../lib/loadRazorPay";
 import CourseFeedback from "../components/common/CourseFeedback";
+import { getCourseFeedback } from "../lib/courseFeedback";
 import LoadingSpinner from "../components/common/LoadingSpinner";
+import CourseLearningOutcomes from "../components/CourseLearningOutcomes";
+import Modal from "../components/common/Modal";
+
 /* safe getter */
 function safeGet(obj, path, fallback = undefined) {
   if (!obj || !path) return fallback;
@@ -18,6 +22,7 @@ function safeGet(obj, path, fallback = undefined) {
     path.split(".").reduce((acc, key) => (acc == null ? undefined : acc[key]), obj) ?? fallback
   );
 }
+
 /* build candidate URLs for an image path */
 function buildImageCandidates(imagePath) {
   const placeholder = "/AI_Tutor_New_UI/Course_Preview/thumbnail_img.png";
@@ -25,28 +30,26 @@ function buildImageCandidates(imagePath) {
   const p = String(imagePath).trim();
   if (!p) return [placeholder];
   const candidates = [];
-  // if absolute http(s) or protocol-relative
   if (p.startsWith("http://") || p.startsWith("https://") || p.startsWith("//")) {
     candidates.push(p);
   } else {
-    // try raw as-is (sometimes it is already correct relative to app root)
     candidates.push(p);
-    // try prefixed by slash
     candidates.push("/" + p);
-    // try prefixing API base
     candidates.push(`${API_BASE_URL}/${p}`);
-    // try common uploads folder
     candidates.push(`${API_BASE_URL}/uploads/${p}`);
   }
-  // finally fallback placeholder
   candidates.push(placeholder);
   return candidates;
 }
+
 export default function CoursePreview() {
   const { courseId } = useParams();
   const navigate = useNavigate();
   const { user, fetchUserProfile } = useAuth();
   const [courseMeta, setCourseMeta] = useState(null);
+  const [isSaved, setIsSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [feedbackStats, setFeedbackStats] = useState(null);
   const [learningData, setLearningData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -70,6 +73,44 @@ export default function CoursePreview() {
   const trustCandidatesRef = useRef([]);
   const trustIndexRef = useRef(0);
   const [idempotencyKey, setIdempotencyKey] = useState(null);
+  const razorpayModalOpen = useRef(false);
+
+  // Course announcements state (#721)
+  const [announcements, setAnnouncements] = useState([]);
+  const [announcementUnreadCount, setAnnouncementUnreadCount] = useState(0);
+  const [showArchivedAnnouncements, setShowArchivedAnnouncements] = useState(false);
+  const [announcementForm, setAnnouncementForm] = useState({ title: "", message: "" });
+  const [editingAnnouncementId, setEditingAnnouncementId] = useState(null);
+  const [isSavingAnnouncement, setIsSavingAnnouncement] = useState(false);
+  const [announcementError, setAnnouncementError] = useState("");
+
+  const purchasedCourse = Array.isArray(user?.purchasedCourses)
+    ? user.purchasedCourses.find((c) => Number(c.courseId) === Number(courseId))
+    : null;
+  const isPurchased = Boolean(purchasedCourse);
+  const isStaff = ["admin", "superadmin"].includes(user?.role);
+  const canViewAnnouncements = isPurchased || isStaff;
+
+  const loadAnnouncements = async (includeArchived = showArchivedAnnouncements) => {
+    if (!canViewAnnouncements || !courseId) return;
+    try {
+      setAnnouncementError("");
+      const token = localStorage.getItem("token");
+      const query = isStaff && includeArchived ? "?includeArchived=true" : "";
+      const res = await fetch(
+        `${API_BASE_URL}/api/notifications/courses/${courseId}/announcements${query}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      setAnnouncements(Array.isArray(data.announcements) ? data.announcements : []);
+      setAnnouncementUnreadCount(Number(data.unreadCount || 0));
+    } catch (err) {
+      console.error("Failed to load announcements:", err);
+      setAnnouncementError("Could not load course announcements.");
+    }
+  };
+
   // fetch meta & learning (use API_BASE_URL)
   useEffect(() => {
     let cancelled = false;
@@ -80,13 +121,19 @@ export default function CoursePreview() {
         const metaUrl = `${API_BASE_URL}/api/courses/${courseId}`;
         const learnUrl = `${API_BASE_URL}/api/courses/${courseId}/learning`;
         const token = localStorage.getItem("token");
-        const [metaRes, learnRes] = await Promise.all([
+        const [metaRes, learnRes, feedbackRes, wishlistRes] = await Promise.all([
           fetch(metaUrl),
           fetch(learnUrl, {
             headers: {
               Authorization: `Bearer ${token}`,
             },
           }),
+          getCourseFeedback(courseId).catch(() => null),
+          fetch(`${API_BASE_URL}/api/courses/wishlist`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }).catch(() => null),
         ]);
         if (!metaRes.ok) throw new Error("Failed to fetch course meta");
         if (learnRes.status === 401) {
@@ -100,7 +147,13 @@ export default function CoursePreview() {
         if (!cancelled) {
           setCourseMeta(meta || {});
           setLearningData(learning || {});
-          // init module open state
+          setFeedbackStats(feedbackRes);
+          const wishlistData = wishlistRes?.ok ? await wishlistRes.json() : null;
+
+          setIsSaved(
+            Array.isArray(wishlistData?.courses) &&
+              wishlistData.courses.some((course) => String(course.id) === String(courseId)),
+          );
           const mods = Array.isArray(learning?.modules)
             ? learning.modules
             : Array.isArray(meta?.modules)
@@ -111,13 +164,11 @@ export default function CoursePreview() {
             return acc;
           }, {});
           setOpenModules(init);
-          // prepare hero image candidates & initial src
           const heroPath = safeGet(meta, "image", safeGet(learning, "course.logo", ""));
           const heroCandidates = buildImageCandidates(heroPath);
           heroCandidatesRef.current = heroCandidates;
           heroIndexRef.current = 0;
           setHeroSrc(heroCandidates[0] || "/AI_Tutor_New_UI/Course_Preview/thumbnail_img.png");
-          // prepare instructor image candidates: brand-first then backend candidates
           const brandInstructorPaths = [
             "/AI_Tutor_New_UI/Course_Preview/Mascot.jpeg",
             "/brankkit/mascot.png",
@@ -135,7 +186,6 @@ export default function CoursePreview() {
           setInstructorSrc(
             instructorCandidatesRef.current[0] || "/AI_Tutor_New_UI/Course_Preview/Mascot.jpeg",
           );
-          // prepare trust badge candidates (brand-first)
           const brandTrustPaths = [
             "/AI_Tutor_New_UI/Course_Preview/US.png",
             "/brankkit/US.png",
@@ -162,7 +212,118 @@ export default function CoursePreview() {
       cancelled = true;
     };
   }, [courseId]);
-  // image error handlers: cycle through candidates
+
+  useEffect(() => {
+    loadAnnouncements(showArchivedAnnouncements);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseId, canViewAnnouncements, showArchivedAnnouncements]);
+
+  const handleSaveAnnouncement = async (e) => {
+    e.preventDefault();
+    const titleText = announcementForm.title.trim();
+    const messageText = announcementForm.message.trim();
+    if (!titleText || !messageText) {
+      setAnnouncementError("Title and message are required.");
+      return;
+    }
+
+    try {
+      setIsSavingAnnouncement(true);
+      setAnnouncementError("");
+      const token = localStorage.getItem("token");
+      const isEditing = Boolean(editingAnnouncementId);
+      const url = isEditing
+        ? `${API_BASE_URL}/api/notifications/courses/${courseId}/announcements/${editingAnnouncementId}`
+        : `${API_BASE_URL}/api/notifications/courses/${courseId}/announcements`;
+
+      const res = await fetch(url, {
+        method: isEditing ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ title: titleText, message: messageText }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Failed to save announcement");
+
+      setAnnouncementForm({ title: "", message: "" });
+      setEditingAnnouncementId(null);
+      toast.success(isEditing ? "Announcement updated" : "Announcement published");
+      await loadAnnouncements(showArchivedAnnouncements);
+    } catch (err) {
+      setAnnouncementError(err.message || "Failed to save announcement.");
+    } finally {
+      setIsSavingAnnouncement(false);
+    }
+  };
+
+  const handleArchiveAnnouncement = async (announcementId) => {
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(
+        `${API_BASE_URL}/api/notifications/courses/${courseId}/announcements/${announcementId}/archive`,
+        { method: "PATCH", headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!res.ok) throw new Error("Failed to archive announcement");
+      toast.success("Announcement archived");
+      await loadAnnouncements(showArchivedAnnouncements);
+    } catch (err) {
+      toast.error(err.message || "Could not archive announcement");
+    }
+  };
+
+  const handleMarkAnnouncementRead = async (announcementId) => {
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(
+        `${API_BASE_URL}/api/notifications/courses/${courseId}/announcements/${announcementId}/read`,
+        { method: "PATCH", headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!res.ok) throw new Error("Failed to mark announcement as read");
+      const data = await res.json();
+      setAnnouncements((prev) =>
+        prev.map((a) =>
+          a.id === announcementId ? { ...a, isRead: true, readAt: data.readAt } : a,
+        ),
+      );
+      setAnnouncementUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch (err) {
+      toast.error(err.message || "Could not mark as read");
+    }
+  };
+
+  const handleToggleSave = async () => {
+    if (!user) {
+      navigate("/login");
+      return;
+    }
+
+    try {
+      setIsSaving(true);
+      const token = localStorage.getItem("token");
+      const response = await fetch(`${API_BASE_URL}/api/courses/wishlist/${courseId}`, {
+        method: isSaved ? "DELETE" : "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error("Could not update saved course");
+      }
+
+      setIsSaved(!isSaved);
+      toast.success(isSaved ? "Course removed from saved courses" : "Course saved successfully");
+    } catch (err) {
+      console.error("Wishlist update failed:", err);
+      toast.error("Could not update saved course. Please try again.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleHeroError = () => {
     const candidates = heroCandidatesRef.current || [];
     const nextIndex = heroIndexRef.current + 1;
@@ -171,16 +332,17 @@ export default function CoursePreview() {
       setHeroSrc(candidates[nextIndex]);
     }
   };
+
   const handleInstructorError = (ev) => {
     const candidates = instructorCandidatesRef.current || [];
     const nextIndex = instructorIndexRef.current + 1;
     if (nextIndex < candidates.length) {
       instructorIndexRef.current = nextIndex;
-      // update the <img> directly so React doesn't fight with onError loop
       ev.currentTarget.src = candidates[nextIndex];
       setInstructorSrc(candidates[nextIndex]);
     }
   };
+
   const handleTrustError = (ev) => {
     const candidates = trustCandidatesRef.current || [];
     const nextIndex = trustIndexRef.current + 1;
@@ -190,7 +352,7 @@ export default function CoursePreview() {
       setTrustSrc(candidates[nextIndex]);
     }
   };
-  // toggle single module
+
   const toggleModule = (id) => {
     setOpenModules((prev) => {
       const next = { ...prev, [id]: !prev[id] };
@@ -198,6 +360,7 @@ export default function CoursePreview() {
       return next;
     });
   };
+
   const toggleAll = () => {
     setOpenModules((prev) => {
       const keys = Object.keys(prev);
@@ -206,14 +369,13 @@ export default function CoursePreview() {
       return next;
     });
   };
-  // open modal for enrollment
+
   const openEnrollModal = () => {
     if (!user) {
       navigate("/login");
       return;
     }
     const title = safeGet(courseMeta, "title", safeGet(learningData, "course.title", "Course"));
-
     const img = heroSrc;
     const category = safeGet(courseMeta, "category", "");
     const level = safeGet(courseMeta, "level", "");
@@ -225,19 +387,17 @@ export default function CoursePreview() {
       image: img,
       category,
       level,
-      priceValue, // ✅ store numeric
+      priceValue,
     });
     setShowEnrollPopup(true);
   };
-  // confirm enrollment from modal -> purchase and redirect to /courses
+
   const handlePayment = async () => {
     if (!selectedCourse || isPurchasing) return;
     const token = localStorage.getItem("token");
-    // safely extract price
     const priceValue = Number(
       selectedCourse.priceValue ?? selectedCourse.price?.replace("₹", "") ?? 0,
     );
-    // FREE COURSE FLOW
     if (priceValue === 0) {
       try {
         setIsPurchasing(true);
@@ -267,12 +427,10 @@ export default function CoursePreview() {
           }
         } else {
           toast.success("Course enrolled successfully!");
-          // ✅ Notify Header to refetch notifications (updates unread count instantly) for free courses!
           window.dispatchEvent(new Event("refreshNotifications"));
         }
 
         await fetchUserProfile();
-
         navigate(`/learning/${selectedCourse.id}`);
       } catch (err) {
         console.error(err);
@@ -280,10 +438,9 @@ export default function CoursePreview() {
       } finally {
         setIsPurchasing(false);
       }
-
       return;
     }
-    // PAID COURSE FLOW
+
     try {
       setIsPurchasing(true);
       const res = await fetch(`${API_BASE_URL}/api/payment/create-checkout-session`, {
@@ -314,8 +471,6 @@ export default function CoursePreview() {
     }
   };
 
-  const razorpayModalOpen = useRef(false);
-
   const handleRazorpayPayment = async () => {
     if (!selectedCourse || isPurchasing || razorpayModalOpen.current) return;
     const token = localStorage.getItem("token");
@@ -323,7 +478,6 @@ export default function CoursePreview() {
 
     setIsPurchasing(true);
 
-    // ✅ Load Razorpay script on demand
     const loaded = await loadRazorpayScript();
     if (!loaded || typeof window.Razorpay !== "function") {
       toast.error(
@@ -355,8 +509,6 @@ export default function CoursePreview() {
         throw new Error(orderData.error || "Failed to create order");
       }
 
-      // ✅ Snapshot course details BEFORE opening modal
-      // so React state changes don't affect the in-flight payment
       const courseSnapshot = {
         id: selectedCourse.id,
         title: selectedCourse.title,
@@ -394,10 +546,8 @@ export default function CoursePreview() {
               window.dispatchEvent(new Event("refreshNotifications"));
               setShowEnrollPopup(false);
               setSelectedCourse(null);
-              // ✅ Clean up Razorpay iframe from DOM
               const rzpContainer = document.querySelector(".razorpay-container");
               if (rzpContainer) rzpContainer.remove();
-              // ✅ Wait for Razorpay iframe to fully close before navigating
               setTimeout(() => {
                 navigate(`/learning/${courseSnapshot.id}`);
               }, 500);
@@ -435,16 +585,15 @@ export default function CoursePreview() {
         setIsPurchasing(false);
       });
 
-      razorpayModalOpen.current = true; // ✅ Mark modal as open BEFORE rzp.open()
+      razorpayModalOpen.current = true;
       rzp.open();
     } catch (err) {
-      // Only fires if fetch/order creation failed before modal opened
       console.error(err);
       toast.error(err.message || "Payment error");
       setIsPurchasing(false);
     }
-    // ✅ No finally — intentional
   };
+
   if (loading) {
     return <LoadingSpinner label="Loading course..." />;
   }
@@ -460,6 +609,7 @@ export default function CoursePreview() {
       </div>
     );
   }
+
   // derive fields safely
   const title = safeGet(courseMeta, "title") || safeGet(learningData, "course.title") || "";
   if (!title) {
@@ -467,7 +617,17 @@ export default function CoursePreview() {
   }
   const subtitle = safeGet(learningData, "course.subtitle", safeGet(courseMeta, "subtitle", ""));
   const instructorName = safeGet(courseMeta, "instructor", "Instructor");
-  const rating = safeGet(courseMeta, "rating", 4.8);
+  const totalReviews = Number(
+    feedbackStats?.totalReviews ?? safeGet(courseMeta, "totalReviews", 0),
+  );
+  const rawRating =
+    totalReviews > 0 ? feedbackStats?.avgRating : safeGet(courseMeta, "rating", null);
+  const hasRating = Number(rawRating) > 0;
+  const rating = hasRating ? Number(rawRating).toFixed(1) : "No ratings";
+  const reviewsLabel =
+    totalReviews > 0
+      ? `${totalReviews} ${totalReviews === 1 ? "review" : "reviews"}`
+      : "No reviews yet";
   const students = safeGet(
     courseMeta,
     "students",
@@ -480,15 +640,14 @@ export default function CoursePreview() {
     safeGet(courseMeta, "priceValue", null) ? `₹${safeGet(courseMeta, "priceValue")}` : "₹0",
   );
   const priceOriginal = safeGet(courseMeta, "priceOriginal", safeGet(courseMeta, "price", "7000"));
-  const whatYouWillLearn = Array.isArray(safeGet(courseMeta, "whatYouWillLearn", null))
-    ? safeGet(courseMeta, "whatYouWillLearn", [])
-    : Array.isArray(safeGet(learningData, "course.keyTakeaways", null))
-      ? safeGet(learningData, "course.keyTakeaways", [])
-      : [
-          "Understand core concepts and practical workflows",
-          "Build real-world projects and examples",
-          "Apply industry tools and best practices",
-        ];
+  const courseGoals = safeGet(courseMeta, "whatYouWillLearn", []);
+  const learningGoals = safeGet(learningData, "course.keyTakeaways", []);
+  const whatYouWillLearn =
+    Array.isArray(courseGoals) && courseGoals.length > 0
+      ? courseGoals
+      : Array.isArray(learningGoals)
+        ? learningGoals
+        : [];
   const modules = Array.isArray(safeGet(learningData, "modules", null))
     ? safeGet(learningData, "modules", [])
     : Array.isArray(safeGet(courseMeta, "modules", null))
@@ -501,11 +660,10 @@ export default function CoursePreview() {
         { text: "Access on mobile and desktop" },
         { text: "Certificate of completion" },
       ];
-  const isPurchased =
-    Array.isArray(user?.purchasedCourses) &&
-    user.purchasedCourses.some((c) => Number(c.courseId) === Number(courseId));
+  const openLesson = (lessonId) => navigate(`/learning/${courseId}`, { state: { lessonId } });
+
   return (
-    <div className="min-h-screen bg-canvas text-main">
+    <div className="h-screen overflow-y-auto bg-canvas text-main">
       <Helmet>
         <title>{title ? `${title} | UptoSkills` : "Course | UptoSkills"}</title>
         <meta
@@ -539,7 +697,6 @@ export default function CoursePreview() {
                   </h1>
                   <p className="text-muted mt-2">{subtitle}</p>
                   <div className="flex items-center gap-3 mt-4">
-                    {/* instructor image: brand-first + backend fallback; maintain proportions */}
                     <img
                       src={instructorSrc}
                       alt={instructorName}
@@ -559,12 +716,19 @@ export default function CoursePreview() {
                     </div>
                   </div>
                 </div>
-                {/* stats + what you'll learn */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
                   <div className="bg-card p-4 rounded-lg text-center shadow-sm">
-                    <div className="text-yellow-400">★★★★★</div>
-                    <div className="text-xl font-semibold">{rating}</div>
-                    <div className="text-xs text-muted">12,847 reviews</div>
+                    <div className={hasRating ? "text-yellow-400" : "text-muted/40"}>
+                      {hasRating ? "★★★★★" : "☆☆☆☆☆"}
+                    </div>
+                    <div
+                      className={
+                        hasRating ? "text-xl font-semibold" : "text-base font-semibold text-muted"
+                      }
+                    >
+                      {rating}
+                    </div>
+                    <div className="text-xs text-muted">{reviewsLabel}</div>
                   </div>
                   <div className="bg-card p-4 rounded-lg text-center shadow-sm">
                     <div className="text-purple-400 font-semibold text-xl">{students}</div>
@@ -575,25 +739,12 @@ export default function CoursePreview() {
                     <div className="text-xs text-muted">Total content</div>
                   </div>
                 </div>
-                <div className="bg-card rounded-xl p-6 border border-border mt-6 shadow-[0_8px_24px_rgba(15,23,42,0.03)]">
-                  <h3 className="text-lg font-semibold mb-4">What you'll learn</h3>
-                  <div className="grid sm:grid-cols-2 gap-3 text-sm text-muted">
-                    {whatYouWillLearn.map((w, i) => (
-                      <div key={i} className="flex items-start gap-3">
-                        <svg className="w-5 h-5 mt-1 flex-shrink-0" viewBox="0 0 24 24" fill="none">
-                          <path
-                            d="M5 13l4 4L19 7"
-                            stroke="#10B981"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                        <div>{typeof w === "string" ? w : w.text || JSON.stringify(w)}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <CourseLearningOutcomes
+                  goals={whatYouWillLearn}
+                  modules={modules}
+                  completedLessons={purchasedCourse?.progress?.completedLessons}
+                  onOpenLesson={isPurchased ? openLesson : undefined}
+                />
                 {/* Curriculum */}
                 <div className="mt-6">
                   <div className="flex items-center justify-between mb-3">
@@ -617,7 +768,11 @@ export default function CoursePreview() {
                           : [];
                         const isOpen = !!openModules[id];
                         return (
-                          <div key={id} className="bg-card rounded-md border border-border p-4">
+                          <div
+                            key={id}
+                            id={`course-module-${idx}`}
+                            className="bg-card rounded-md border border-border p-4"
+                          >
                             <button
                               onClick={() => toggleModule(id)}
                               className="w-full flex items-center justify-between text-left"
@@ -712,6 +867,7 @@ export default function CoursePreview() {
                 </div>
               </div>
             </div>
+
             {/* long description */}
             <div className="mt-6 bg-card rounded-xl p-6 shadow-[0_8px_24px_rgba(15,23,42,0.03)]">
               <h3 className="text-lg font-semibold mb-3 text-main">Course description</h3>
@@ -732,9 +888,177 @@ export default function CoursePreview() {
               </div>
             </div>
 
+            {/* Course Announcements (#721) */}
+            {canViewAnnouncements && (
+              <section
+                className="mt-6 bg-card rounded-xl p-6 shadow-[0_8px_24px_rgba(15,23,42,0.03)] border border-border"
+                aria-labelledby="course-announcements-heading"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div className="flex items-center gap-2">
+                    <h3
+                      id="course-announcements-heading"
+                      className="text-lg font-semibold text-main"
+                    >
+                      Course Announcements
+                    </h3>
+                    {announcementUnreadCount > 0 && (
+                      <span className="rounded-full bg-teal-500/15 px-2.5 py-0.5 text-xs font-semibold text-teal-500">
+                        {announcementUnreadCount} unread
+                      </span>
+                    )}
+                  </div>
+                  {isStaff && (
+                    <label className="flex items-center gap-2 text-xs text-muted cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showArchivedAnnouncements}
+                        onChange={(e) => setShowArchivedAnnouncements(e.target.checked)}
+                      />
+                      Show archived
+                    </label>
+                  )}
+                </div>
+
+                {isStaff && (
+                  <form
+                    onSubmit={handleSaveAnnouncement}
+                    className="mb-5 space-y-3 rounded-lg border border-border p-4"
+                  >
+                    <input
+                      type="text"
+                      placeholder="Announcement title"
+                      value={announcementForm.title}
+                      onChange={(e) =>
+                        setAnnouncementForm((prev) => ({ ...prev, title: e.target.value }))
+                      }
+                      className="w-full rounded-lg border border-border bg-canvas px-3 py-2 text-sm text-main"
+                    />
+                    <textarea
+                      rows={3}
+                      placeholder="Share an update with enrolled learners..."
+                      value={announcementForm.message}
+                      onChange={(e) =>
+                        setAnnouncementForm((prev) => ({ ...prev, message: e.target.value }))
+                      }
+                      className="w-full rounded-lg border border-border bg-canvas px-3 py-2 text-sm text-main"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={isSavingAnnouncement}
+                        className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
+                      >
+                        {isSavingAnnouncement
+                          ? "Saving..."
+                          : editingAnnouncementId
+                            ? "Update announcement"
+                            : "Publish announcement"}
+                      </button>
+                      {editingAnnouncementId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAnnouncementId(null);
+                            setAnnouncementForm({ title: "", message: "" });
+                          }}
+                          className="rounded-lg border border-border px-3 py-2 text-sm text-muted"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                )}
+
+                {announcementError && (
+                  <p role="alert" className="mb-3 text-sm text-red-500">
+                    {announcementError}
+                  </p>
+                )}
+
+                {announcements.length === 0 ? (
+                  <p className="text-sm text-muted">No announcements posted for this course yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {announcements.map((item) => (
+                      <article
+                        key={item.id}
+                        className={`rounded-lg border p-4 ${
+                          item.status === "archived"
+                            ? "border-border/60 opacity-70"
+                            : !item.isRead
+                              ? "border-teal-500/50 bg-teal-500/5"
+                              : "border-border"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="text-sm font-semibold text-main">{item.title}</h4>
+                              {item.status === "archived" ? (
+                                <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-medium text-muted">
+                                  Archived
+                                </span>
+                              ) : !item.isRead ? (
+                                <span className="rounded-full bg-teal-500/20 px-2 py-0.5 text-[10px] font-semibold text-teal-500">
+                                  Unread
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-muted">Read</span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-sm text-muted whitespace-pre-line">
+                              {item.message}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {item.status === "active" && !item.isRead && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkAnnouncementRead(item.id)}
+                                className="rounded-md border border-teal-500/40 px-2.5 py-1 text-xs font-medium text-teal-500 hover:bg-teal-500/10"
+                              >
+                                Mark as read
+                              </button>
+                            )}
+                            {isStaff && item.status === "active" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingAnnouncementId(item.id);
+                                    setAnnouncementForm({
+                                      title: item.title,
+                                      message: item.message,
+                                    });
+                                  }}
+                                  className="rounded-md border border-border px-2.5 py-1 text-xs text-muted hover:text-main"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleArchiveAnnouncement(item.id)}
+                                  className="rounded-md border border-red-500/30 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                                >
+                                  Archive
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* Course Feedback & Ratings */}
             <CourseFeedback courseId={courseId} />
           </div>
+
           {/* RIGHT: image (top) then Buy Now (below) */}
           <div className="lg:col-span-4 flex flex-col items-stretch">
             <div className="bg-card rounded-xl overflow-hidden shadow-md mb-6">
@@ -774,6 +1098,15 @@ export default function CoursePreview() {
                   {isPurchasing ? "Processing..." : "Buy Now"}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={handleToggleSave}
+                disabled={isSaving}
+                className="w-full border border-border text-main font-semibold py-3 rounded-lg mb-3 hover:bg-canvas-alt disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <Bookmark className={`w-5 h-5 ${isSaved ? "fill-current" : ""}`} />
+                {isSaving ? "Updating..." : isSaved ? "Remove from Saved" : "Save Course"}
+              </button>
               <div className="mt-4 space-y-3 text-sm text-muted">
                 {features.map((f, i) => (
                   <div key={i} className="flex items-start gap-3">
@@ -791,7 +1124,6 @@ export default function CoursePreview() {
                 ))}
               </div>
             </div>
-            {/* trust card (uses US brand image first) */}
             <div className="bg-card rounded-xl p-4 shadow-[0_8px_24px_rgba(15,23,42,0.03)] text-sm text-muted border border-border">
               <div className="flex items-center gap-3">
                 <img
@@ -809,11 +1141,17 @@ export default function CoursePreview() {
           </div>
         </div>
       </main>
-      {/* ENROLL CONFIRM POPUP (same style as CoursesPage) */}
+
       {showEnrollPopup && selectedCourse && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 ui-overlay-motion">
+        <Modal
+          open
+          onClose={() => setShowEnrollPopup(false)}
+          labelledBy="course-preview-enrollment-title"
+          className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 ui-overlay-motion"
+        >
           <div className="bg-card w-full max-w-md rounded-2xl p-6 pt-10 relative border border-border">
             <button
+              aria-label="Close enrollment"
               onClick={() => setShowEnrollPopup(false)}
               className="absolute top-3 right-4 z-20 text-black text-lg font-bold"
             >
@@ -824,7 +1162,9 @@ export default function CoursePreview() {
               alt={selectedCourse.title}
               className="w-full h-40 object-cover rounded-xl mb-4"
             />
-            <h2 className="text-xl font-bold text-main">{selectedCourse.title}</h2>
+            <h2 id="course-preview-enrollment-title" className="text-xl font-bold text-main">
+              {selectedCourse.title}
+            </h2>
             <p className="text-sm text-muted mt-1">
               {selectedCourse.category} • {selectedCourse.level}
             </p>
@@ -862,7 +1202,7 @@ export default function CoursePreview() {
               </button>
             )}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

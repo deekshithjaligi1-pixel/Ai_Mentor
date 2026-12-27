@@ -1,108 +1,281 @@
-import React from "react";
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { BarChart3, Clock3 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Flame, CalendarDays } from "lucide-react";
 
-const formatHours = (value) =>
-  Number.isInteger(value) ? String(value) : Number(value || 0).toFixed(1);
-const ActivityTooltip = ({ active, payload, label }) => {
-  if (!active || !payload?.length) return null;
-  return (
-    <div
-      role="tooltip"
-      className="rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-md"
-    >
-      <div className="font-semibold text-main">{label}</div>
-      <div className="text-muted">{formatHours(payload[0].value)} hours</div>
-    </div>
+import {
+  getDailyActivity,
+  calculateStudyStreaks,
+  getCalendarDays,
+  formatDateKey,
+} from "./learningActivityData";
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+const LearningActivityCard = ({ data = [] }) => {
+  const today = new Date();
+
+  const [currentMonth, setCurrentMonth] = useState(
+    new Date(today.getFullYear(), today.getMonth(), 1),
   );
-};
 
-const LearningActivityCard = ({ data = [], summary = null }) => {
-  const hasActivity = Array.isArray(data) && data.some((entry) => Number(entry?.hours) > 0);
-  const total =
-    summary?.hours ??
-    (hasActivity ? data.reduce((sum, entry) => sum + Number(entry.hours || 0), 0) : null);
+  const dailyActivity = useMemo(() => getDailyActivity(data), [data]);
+
+  const streaks = useMemo(() => calculateStudyStreaks(dailyActivity), [dailyActivity]);
+
+  const calendarDays = useMemo(
+    () => getCalendarDays(currentMonth.getFullYear(), currentMonth.getMonth()),
+    [currentMonth],
+  );
+
+  const monthLabel = currentMonth.toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric",
+  });
+
+  const todayKey = formatDateKey(today);
+
+  const totalStudyDays = Object.keys(dailyActivity).length;
+
+  const totalHours = Object.values(dailyActivity).reduce((total, hours) => total + hours, 0);
+
+  const previousMonth = () => {
+    setCurrentMonth((previous) => new Date(previous.getFullYear(), previous.getMonth() - 1, 1));
+  };
+
+  const nextMonth = () => {
+    setCurrentMonth((previous) => new Date(previous.getFullYear(), previous.getMonth() + 1, 1));
+  };
+
+  const getActivityLevel = (hours) => {
+    if (!hours) return 0;
+    if (hours < 1) return 1;
+    if (hours < 2) return 2;
+    if (hours < 4) return 3;
+
+    return 4;
+  };
+
+  const getActivityClass = (level) => {
+    const classes = {
+      0: "bg-gray-100 dark:bg-gray-700",
+      1: "bg-emerald-200 dark:bg-emerald-900",
+      2: "bg-emerald-300 dark:bg-emerald-700",
+      3: "bg-emerald-500 dark:bg-emerald-500",
+      4: "bg-emerald-700 dark:bg-emerald-300",
+    };
+
+    return classes[level];
+  };
+
+  const getAccessibleDescription = (dateKey, hours) => {
+    const date = new Date(`${dateKey}T00:00:00`);
+
+    const label = date.toLocaleDateString(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+
+    if (!hours) {
+      return `${label}: No recorded study activity.`;
+    }
+
+    return `${label}: ${hours.toFixed(1)} hours of recorded study activity.`;
+  };
+
   return (
     <section
+      className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800"
       aria-labelledby="learning-activity-title"
-      className="rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6"
     >
-      <header className="mb-5 flex items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-500/10 text-[#3867D6]">
-          <BarChart3 className="h-5 w-5" />
-        </div>
-        <div>
-          <h2 id="learning-activity-title" className="text-lg font-extrabold text-main">
-            Learning activity
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <CalendarDays className="h-5 w-5 text-emerald-500" />
+
+          <h2
+            id="learning-activity-title"
+            className="text-lg font-semibold text-gray-900 dark:text-white"
+          >
+            Learning Activity
           </h2>
-          <p className="text-xs text-muted">Recorded learning time for this week</p>
         </div>
-      </header>
-      {hasActivity ? (
-        <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_190px]">
-          <div className="h-60 min-w-0" data-testid="learning-activity-chart">
-            <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
-              <BarChart data={data} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
-                <XAxis
-                  dataKey="day"
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "var(--color-text-muted)", fontSize: 11 }}
-                />
-                <YAxis
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "var(--color-text-muted)", fontSize: 11 }}
-                />
-                <Tooltip content={<ActivityTooltip />} cursor={{ fill: "rgba(59,130,246,.08)" }} />
-                <Bar dataKey="hours" fill="#3867D6" radius={[7, 7, 0, 0]} maxBarSize={24} />
-              </BarChart>
-            </ResponsiveContainer>
+      </div>
+
+      {/* Streak information */}
+      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="rounded-xl bg-orange-50 p-4 dark:bg-orange-950/30">
+          <div className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
+            <Flame className="h-5 w-5" />
+
+            <span className="text-sm font-medium">Current streak</span>
           </div>
-          <div className="rounded-2xl border border-border bg-canvas-alt p-5">
-            <p className="text-xs font-bold uppercase tracking-[0.12em] text-muted">This week</p>
-            <p className="mt-2 text-3xl font-extrabold text-main" data-testid="weekly-total">
-              {formatHours(total)} <span className="text-base">hours</span>
-            </p>
-            {summary?.changePercent != null && (
-              <p className="mt-2 text-xs text-muted" data-testid="weekly-change">
-                <span className="font-bold text-emerald-500">
-                  {summary.changePercent >= 0 ? "↑" : "↓"} {Math.abs(summary.changePercent)}%
-                </span>{" "}
-                compared to last week
-              </p>
-            )}
-          </div>
+
+          <p
+            className="mt-2 text-2xl font-bold text-gray-900 dark:text-white"
+            data-testid="current-streak"
+          >
+            {streaks.currentStreak} days
+          </p>
         </div>
-      ) : (
+
+        <div className="rounded-xl bg-blue-50 p-4 dark:bg-blue-950/30">
+          <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400">
+            <Flame className="h-5 w-5" />
+
+            <span className="text-sm font-medium">Best streak</span>
+          </div>
+
+          <p
+            className="mt-2 text-2xl font-bold text-gray-900 dark:text-white"
+            data-testid="best-streak"
+          >
+            {streaks.bestStreak} days
+          </p>
+        </div>
+      </div>
+
+      {/* Activity summary */}
+      <div
+        className="mb-5 text-sm text-gray-600 dark:text-gray-300"
+        aria-live="polite"
+        data-testid="activity-summary"
+      >
+        You studied on {totalStudyDays} recorded {totalStudyDays === 1 ? "day" : "days"}, with{" "}
+        {totalHours.toFixed(1)} total study hours.
+      </div>
+
+      {/* Month navigation */}
+      <div className="mb-4 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={previousMonth}
+          aria-label="Previous month"
+          className="rounded-lg p-2 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 dark:hover:bg-gray-700"
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+
+        <h3
+          className="font-semibold text-gray-900 dark:text-white"
+          aria-live="polite"
+          data-testid="calendar-month"
+        >
+          {monthLabel}
+        </h3>
+
+        <button
+          type="button"
+          onClick={nextMonth}
+          aria-label="Next month"
+          className="rounded-lg p-2 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 dark:hover:bg-gray-700"
+        >
+          <ChevronRight className="h-5 w-5" />
+        </button>
+      </div>
+
+      {totalStudyDays === 0 && (
         <div
-          className="dashboard-empty-chart min-h-52 overflow-hidden rounded-2xl border border-dashed border-border bg-canvas-alt p-5"
+          className="mb-4 rounded-lg bg-gray-50 p-4 text-center text-sm text-gray-600 dark:bg-gray-700 dark:text-gray-300"
           data-testid="learning-activity-empty"
         >
-          <div className="flex items-center gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-500/10 text-[#3867D6]">
-              <Clock3 className="h-5 w-5" />
-            </span>
-            <div>
-              <h3 className="font-extrabold text-main">Activity will appear here</h3>
-              <p className="mt-0.5 text-sm text-muted">
-                Complete lessons to start building the weekly chart.
-              </p>
-            </div>
-          </div>
-          <div className="dashboard-empty-chart__plot relative mt-5 h-28" aria-hidden="true">
-            <div className="absolute inset-0 flex items-end justify-between gap-3 opacity-35">
-              {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
-                <div key={day} className="flex h-full flex-1 flex-col justify-end gap-2">
-                  <div className="h-px w-full bg-border" />
-                  <span className="text-center text-[10px] text-muted">{day}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          No study activity has been recorded yet. Start learning to build your activity history.
         </div>
       )}
+
+      {/* Weekday labels */}
+      <div className="mb-2 grid grid-cols-7 gap-2">
+        {WEEKDAYS.map((day) => (
+          <div
+            key={day}
+            className="text-center text-xs font-medium text-gray-500 dark:text-gray-400"
+          >
+            {day}
+          </div>
+        ))}
+      </div>
+
+      {/* Calendar */}
+      <div
+        className="grid grid-cols-7 gap-2"
+        role="group"
+        aria-label={`Learning activity for ${monthLabel}`}
+      >
+        {calendarDays.map((day, index) => {
+          if (day === null) {
+            return <div key={`empty-${index}`} aria-hidden="true" className="aspect-square" />;
+          }
+
+          const dateKey = formatDateKey(
+            new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day),
+          );
+
+          const hours = dailyActivity[dateKey] || 0;
+          const level = getActivityLevel(hours);
+          const isToday = dateKey === todayKey;
+
+          return (
+            <div
+              key={dateKey}
+              className={`flex aspect-square flex-col items-center justify-center rounded-lg border text-xs ${getActivityClass(
+                level,
+              )} ${isToday ? "border-orange-500 ring-2 ring-orange-300" : "border-transparent"}`}
+              role="img"
+              aria-label={getAccessibleDescription(dateKey, hours)}
+              title={getAccessibleDescription(dateKey, hours)}
+            >
+              <span
+                className={
+                  level >= 3
+                    ? "font-semibold text-white dark:text-gray-900"
+                    : "font-medium text-gray-800 dark:text-white"
+                }
+              >
+                {day}
+              </span>
+
+              {hours > 0 && (
+                <span
+                  className={
+                    level >= 3
+                      ? "text-[9px] text-white dark:text-gray-900"
+                      : "text-[9px] text-gray-700 dark:text-gray-200"
+                  }
+                >
+                  {hours.toFixed(1)}h
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Legend */}
+      <div className="mt-5 border-t border-gray-200 pt-4 dark:border-gray-700">
+        <p className="mb-2 text-xs font-medium text-gray-600 dark:text-gray-300">
+          Study hours per day
+        </p>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600 dark:text-gray-300">
+          {[
+            { level: 0, label: "No activity" },
+            { level: 1, label: "Under 1h" },
+            { level: 2, label: "1–2h" },
+            { level: 3, label: "2–4h" },
+            { level: 4, label: "4h or more" },
+          ].map(({ level, label }) => (
+            <div key={level} className="flex items-center gap-1.5">
+              <span
+                className={`h-3 w-3 rounded-sm ${getActivityClass(level)}`}
+                aria-hidden="true"
+              />
+
+              <span>{label}</span>
+            </div>
+          ))}
+        </div>
+      </div>
     </section>
   );
 };
+
 export default LearningActivityCard;

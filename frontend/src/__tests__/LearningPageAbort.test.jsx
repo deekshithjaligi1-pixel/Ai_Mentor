@@ -17,11 +17,14 @@ vi.mock("react-hot-toast", () => ({
   default: { error: vi.fn(), success: vi.fn() },
 }));
 
-vi.mock("../context/AuthContext", () => {
-  const value = { user: { purchasedCourses: [] }, updateUser: vi.fn() };
-  return { useAuth: () => value };
+let mockUser = { purchasedCourses: [] };
+const mockUpdateUser = vi.fn((patch) => {
+  mockUser = { ...mockUser, ...patch };
 });
 
+vi.mock("../context/AuthContext", () => ({
+  useAuth: () => ({ user: mockUser, updateUser: mockUpdateUser }),
+}));
 vi.mock("../components/video/AITranscript", () => ({ default: () => null }));
 
 // Minimal player: attaches the video ref and exposes the page state under test.
@@ -140,6 +143,8 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   toast.error.mockClear();
+  mockUser = { purchasedCourses: [] };
+  mockUpdateUser.mockClear();
 });
 
 afterEach(() => {
@@ -414,4 +419,99 @@ it("manual recovery resumes the existing job without another generation submissi
   await flush(5000);
   expect(screen.getByTestId("ai-url").textContent).toBe("https://cdn.test/job-l1-srk.mp4");
   expect(generateCallsFor("l1", "srk")).toHaveLength(1);
+});
+describe("Lesson completion and next-step flow", () => {
+  const completedData = (lessonId) => ({
+    purchasedCourses: [{ courseId: 1, progress: { completedLessons: [{ lessonId }] } }],
+  });
+
+  const mockProgressPut = (handler) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url, init = {}) => {
+        const path = url.replace(/^https?:\/\/[^/]+/, "");
+        if (path === "/api/users/course-progress" && init.method === "PUT") {
+          calls.push({ url: path, method: init.method, body: JSON.parse(init.body) });
+          return handler();
+        }
+        return fakeFetch(url, init);
+      }),
+    );
+  };
+
+  it("marks complete only after API success and shows the next lesson", async () => {
+    let release;
+    mockProgressPut(() => new Promise((resolve) => (release = resolve)));
+
+    const { rerender } = await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as complete" }));
+
+    // Pending: disabled and not marked Completed yet
+    expect(screen.getByRole("button", { name: "Saving..." }).disabled).toBe(true);
+    expect(screen.queryByText("Completed")).toBeNull();
+    expect(mockUpdateUser).not.toHaveBeenCalled();
+
+    // API succeeds
+    release(ok(completedData("l1")));
+    await flush();
+
+    expect(mockUpdateUser).toHaveBeenCalledWith(completedData("l1"));
+    rerender(<Learning />);
+    await flush();
+
+    expect(screen.getByText("Completed")).toBeTruthy();
+    expect(screen.getByText(/Lesson Two/)).toBeTruthy();
+  });
+
+  it("sends only one request on repeated clicks", async () => {
+    let release;
+    mockProgressPut(() => new Promise((resolve) => (release = resolve)));
+
+    await renderPage();
+    const btn = screen.getByRole("button", { name: "Mark as complete" });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+
+    expect(callsFor("/api/users/course-progress")).toHaveLength(1);
+
+    release(ok(completedData("l1")));
+    await flush();
+  });
+
+  it("shows error with retry on failure and succeeds on retry", async () => {
+    let fail = true;
+    mockProgressPut(() =>
+      Promise.resolve(
+        fail
+          ? { ok: false, status: 500, json: async () => ({ message: "Server error" }) }
+          : ok(completedData("l1")),
+      ),
+    );
+
+    const { rerender } = await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as complete" }));
+    await flush();
+
+    expect(screen.queryByText("Completed")).toBeNull();
+    expect(screen.getByRole("alert")).toBeTruthy();
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await flush();
+
+    rerender(<Learning />);
+    await flush();
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Completed")).toBeTruthy();
+  });
+
+  it("shows Back to courses on the last lesson", async () => {
+    await renderPage();
+    selectLesson("Lesson Two");
+    await flush();
+
+    expect(screen.getByRole("button", { name: "Back to courses" })).toBeTruthy();
+  });
 });

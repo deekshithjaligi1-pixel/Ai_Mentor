@@ -33,15 +33,15 @@ const getIcon = (type) => {
 };
 
 const NotificationItem = ({ notification, onClick }) => {
-  const { title, message, time, type, unread } = notification;
+  const { title, message, time, type, unread, metadata } = notification;
+  const isCourseAnnouncement = metadata?.kind === "course_announcement";
 
   return (
     <div
       onClick={() => {
-        if (!unread) return;
-        onClick(notification);
+        if (!unread && !isCourseAnnouncement) return;
+        onClick?.(notification);
       }}
-
       className={`group relative flex items-start gap-4 p-4 hover:bg-canvas-alt transition-all cursor-pointer border-b border-border/50 last:border-0
 ${unread ? "bg-teal-500/5 border-l-4 border-teal-500" : ""}`}
     >
@@ -61,12 +61,19 @@ ${unread ? "bg-teal-500/5 border-l-4 border-teal-500" : ""}`}
 
       {/* Content */}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between mb-1">
-          <h5
-            className={`text-sm truncate ${unread ? "text-main font-extrabold" : "text-muted font-medium"}`}
-          >
-            {title}
-          </h5>
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <h5
+              className={`text-sm truncate ${unread ? "text-main font-extrabold" : "text-muted font-medium"}`}
+            >
+              {title}
+            </h5>
+            {isCourseAnnouncement && (
+              <span className="shrink-0 rounded-full bg-teal-500/15 px-2 py-0.5 text-[10px] font-semibold text-teal-500">
+                Announcement
+              </span>
+            )}
+          </div>
           <div className="flex items-center text-[10px] text-muted font-medium whitespace-nowrap">
             <Clock className="w-3 h-3 mr-1" />
             {time}

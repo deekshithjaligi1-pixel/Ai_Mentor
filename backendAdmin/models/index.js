@@ -7,6 +7,8 @@ import Report from "./Report.js";
 import Notification from "./Notification.js";
 import Module from "./Module.js";
 import Lesson from "./Lesson.js";
+import LessonContent from "./LessonContent.js";
+import AdminAuditEvent from "./AdminAuditEvent.js";
 
 // Setup Associations
 Report.belongsTo(User, { foreignKey: "reporterId", as: "reporter" });
@@ -21,6 +23,13 @@ Module.belongsTo(Course, { foreignKey: "courseId" });
 Module.hasMany(Lesson, { foreignKey: "moduleId", as: "lessons" });
 Lesson.belongsTo(Module, { foreignKey: "moduleId" });
 
+Lesson.hasOne(LessonContent, {
+  foreignKey: "lessonId",
+  as: "content",
+  onDelete: "CASCADE",
+});
+LessonContent.belongsTo(Lesson, { foreignKey: "lessonId" });
+
 export {
   Admin,
   User,
@@ -31,4 +40,6 @@ export {
   Notification,
   Module,
   Lesson,
+  LessonContent,
+  AdminAuditEvent,
 };

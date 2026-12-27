@@ -1,3 +1,4 @@
+import "../../shared/server/prime-test-token.mjs";
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 

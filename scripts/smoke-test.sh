@@ -51,11 +51,12 @@ QUICK=0
 if [ "${1:-}" = "--quick" ]; then QUICK=1; fi
 
 # Override these if your ports differ
-BACKEND="${BACKEND_URL:-http://localhost:5000}"
-ADMINAPI="${ADMINAPI_URL:-http://localhost:5001}"
-FRONTEND="${FRONTEND_URL:-http://localhost:5173}"
-ADMINUI="${ADMINUI_URL:-http://localhost:5174}"
-AISERVICE="${AISERVICE_URL:-http://localhost:8000}"
+BACKEND="${BACKEND_URL:-http://localhost:${BACKEND_PORT:-5000}}"
+ADMINAPI="${ADMINAPI_URL:-http://localhost:${ADMIN_API_PORT:-5001}}"
+FRONTEND="${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-5173}}"
+ADMINUI="${ADMINUI_URL:-http://localhost:${ADMIN_WEB_PORT:-5174}}"
+AISERVICE="${AISERVICE_URL:-http://localhost:${AI_SERVICE_PORT:-8000}}"
+export AISERVICE_URL="$AISERVICE"
 
 PASS=0
 FAIL=0
@@ -151,11 +152,11 @@ check_service() {
   fi
 }
 
-check_service "backend       :5000"  "$BACKEND/"            200
-check_service "backendAdmin  :5001"  "$ADMINAPI/health"     200
-check_service "ai_service    :8000"  "$AISERVICE/"          200
-check_service "frontend      :5173"  "$FRONTEND/"           200
-check_service "frontendAdmin :5174"  "$ADMINUI/"            200
+check_service "backend  $BACKEND"  "$BACKEND/health/ready" 200
+check_service "backendAdmin  $ADMINAPI"  "$ADMINAPI/health/ready"     200
+check_service "ai_service  $AISERVICE"  "$AISERVICE/"          200
+check_service "frontend  $FRONTEND"  "$FRONTEND/"           200
+check_service "frontendAdmin  $ADMINUI"  "$ADMINUI/"            200
 
 if [ "$QUICK" -eq 1 ]; then
   finish
@@ -222,7 +223,9 @@ hr
 
 code=$(status "$AISERVICE/docs")
 if [ "$code" = "200" ]; then
-  ok "Swagger docs available at :8000/docs"
+  ok "Swagger docs available"
+elif [ "$code" = "401" ] && node "$(dirname "$0")/check-ai.mjs"; then
+  ok "Swagger docs available with service authentication"
 else
   warn "Swagger docs returned HTTP $code"
 fi

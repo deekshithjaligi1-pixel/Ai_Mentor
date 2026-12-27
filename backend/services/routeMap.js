@@ -1,17 +1,13 @@
 export const APP_ROUTES = {
   dashboard: "/dashboard",
-
   courses: "/courses",
-
-  mylearning: "/my-learning",
-
-  preferences: "/preferences",
-
+  mylearning: "/courses",
+  preferences: "/settings",
+  profile: "/settings",
   settings: "/settings",
-
-  profile: "/profile",
-
-  community: "/community",
-
-  history: "/watch-history",
+  community: "/discussions",
+  history: "/watchedvideos",
+  analytics: "/analytics",
+  certificates: "/certificates",
+  reports: "/report",
 };

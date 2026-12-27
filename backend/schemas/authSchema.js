@@ -27,3 +27,12 @@ export const resetPasswordSchema = z.object({
 export const googleLoginSchema = z.object({
   idToken: z.string().trim().min(1, "ID token is required"),
 });
+
+export const updateSessionAliasSchema = z.object({
+  alias: z
+    .string({ error: "Alias must be a string or null" })
+    .trim()
+    .min(1, "Alias cannot be empty")
+    .max(50, "Alias must be 50 characters or fewer")
+    .nullable(),
+});

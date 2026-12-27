@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { apiFetch } from "../lib/api";
 import WatchedVideos from "../pages/WatchedVideos";
 
@@ -86,5 +86,16 @@ describe("WatchedVideos course filter", () => {
       expect(screen.queryByText("Python lesson")).toBeNull();
       expect(screen.getByText("Data science lesson")).toBeTruthy();
     });
+  });
+
+  it("does not show the unsupported More options button", async () => {
+    render(<WatchedVideos />);
+
+    const videoTitle = await screen.findByText("Python lesson");
+    const videoCard = videoTitle.closest(".bg-card");
+
+    expect(videoCard).not.toBeNull();
+    expect(within(videoCard).getAllByRole("button")).toHaveLength(1);
+    expect(within(videoCard).getByRole("button", { name: "watched.rewatch" })).toBeTruthy();
   });
 });

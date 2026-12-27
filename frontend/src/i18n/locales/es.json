@@ -250,6 +250,13 @@
     }
   },
   "analytics": {
+    "export_report": "Exportar informe",
+    "export_preparing": "Preparando el informe para imprimir...",
+    "export_error": "No se pudo abrir el di?logo de impresi?n. Int?ntalo de nuevo.",
+    "report_title": "Informe de an?lisis de aprendizaje",
+    "report_student": "Estudiante",
+    "report_date_range": "Rango de fechas",
+    "report_created": "Creado el",
     "title": "Análisis",
     "subtitle": "Rastrea tu progreso de aprendizaje",
     "loading": "Cargando análisis...",
@@ -351,6 +358,14 @@
       "empty": "Completa un curso o estudia 3 días seguidos para conseguir tu primer logro."
     },
     "hours_unit": "h",
+    "weekly_study_time_title": "Tiempo de Estudio Semanal",
+    "weekly_study_time_subtitle": "Horas estudiadas cada día de esta semana",
+    "weekly_study_time_hours_value": "{{value}} horas",
+    "weekly_study_time_aria": "Tiempo de estudio semanal: total {{total}} horas, más el {{day}}",
+    "weekly_study_time_col_day": "Día",
+    "weekly_study_time_col_hours": "Horas",
+    "weekly_study_time_empty_title": "No hay tiempo de estudio registrado esta semana",
+    "weekly_study_time_empty_hint": "Tus horas de estudio aparecerán aquí cuando empieces a aprender.",
     "this_week": "esta semana",
     "completion_breakdown": {
       "title": "Desglose de Finalización",
@@ -364,6 +379,12 @@
       "status_header": "Estado",
       "count_header": "Cursos",
       "percentage_header": "Porcentaje"
+    },
+    "course_progress": {
+      "title": "Progreso del curso",
+      "empty_state_message": "Inscríbete en un curso para ver tu progreso",
+      "lessons_completed": "{{completed}} / {{total}} lecciones",
+      "progress_aria": "Progreso de {{title}}: {{progress}}%"
     }
   },
   "discussions": {
@@ -494,5 +515,34 @@
     "continue_learning": "Continuar Aprendiendo",
     "download": "Descargar Certificado",
     "generating": "Generando..."
+  },
+  "assistant": {
+    "errors": {
+      "config": "El asistente de IA no está disponible. Inténtalo más tarde.",
+      "rate_limited": "Hay demasiadas solicitudes. Espera un momento e inténtalo de nuevo.",
+      "unavailable": "El servicio de IA no está disponible temporalmente. Inténtalo más tarde.",
+      "timeout": "El servicio de IA tardó demasiado en responder. Inténtalo de nuevo.",
+      "generic": "El asistente de IA no está disponible. Inténtalo más tarde.",
+      "malformed_response": "El asistente de IA no pudo generar una respuesta. Inténtalo de nuevo.",
+      "moderated": "Puedo ayudarte a explorar este tema de forma segura y educativa. Reformula tu pregunta.",
+      "network": "El servicio de IA no está disponible temporalmente. Inténtalo más tarde."
+    },
+    "responses": {
+      "out_of_scope": "Puedo ayudarte con tus cursos y tu aprendizaje en esta plataforma. ¿Quieres que te explique algún tema de tus cursos?",
+      "unknown": "Desconocido",
+      "student": "Estudiante",
+      "open_route": "Puedes abrir {{route}}.",
+      "no_courses": "No estás inscrito en ningún curso.",
+      "course_list": "Hola {{name}}, estás inscrito en:\n\n{{courses}}",
+      "no_preferences": "No se encontraron preferencias de aprendizaje.",
+      "preferences": "Objetivo de aprendizaje: {{goal}}\nNivel de experiencia: {{experience}}\nTipo de explicación: {{explanation}}\nEstilo de aprendizaje: {{style}}\nRitmo de enseñanza: {{pace}}\nTipo de ejemplo: {{examples}}\nÁrea de enfoque: {{focus}}",
+      "no_active_lesson": "No pude encontrar una lección activa.",
+      "current_lesson": "Estabas estudiando {{lesson}} en {{course}}.",
+      "settings": "Tema: {{theme}}\nIdioma: {{language}}",
+      "progress": "Hola {{name}},\nEstás inscrito en {{courseCount}} curso(s).\nLecciones completadas en total: {{completedCount}}\n{{courseProgress}}",
+      "take_you_there": "Puedo llevarte allí.",
+      "empty_response": "No pude generar una respuesta. Intenta hacer otra pregunta.",
+      "course_progress_line": "{{course}}: {{completedCount}} lecciones completadas"
+    }
   }
 }

@@ -33,6 +33,7 @@ const Report = sequelize.define(
   {
     timestamps: true,
     tableName: "Reports",
+    indexes: [{ fields: ["createdAt"] }, { fields: ["status", "createdAt"] }],
   },
 );
 

@@ -1,11 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bell, LogOut, Menu, Search, Settings, ShieldCheck, User, X } from "lucide-react";
+import {
+  Bell,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Menu,
+  Search,
+  Settings,
+  ShieldCheck,
+  User,
+} from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import Themetoggle from "../components/common/ThemeToggle";
 import { callApi } from "../utils/api";
 
-const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
+const QUICK_JUMP_PAGES = [
+  { label: "Dashboard", path: "/dashboard" },
+  { label: "Courses", path: "/courses" },
+  { label: "Users", path: "/users" },
+  { label: "Enrollments", path: "/enrollments" },
+  { label: "Payments", path: "/payments" },
+  { label: "Reports", path: "/reports" },
+  { label: "Discussion Reviews", path: "/discussions" },
+];
+
+const Header = ({
+  onMenuClick,
+  onToggleSidebar,
+  sidebarCollapsed,
+  searchQuery = "",
+  onSearchChange,
+}) => {
   const navigate = useNavigate();
+  const [showQuickJump, setShowQuickJump] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -15,6 +43,7 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
   const [internalSearchQuery, setInternalSearchQuery] = useState("");
   const dropdownRef = useRef(null);
   const notificationRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   const user = useMemo(() => {
     try {
@@ -89,6 +118,21 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const handleSearchShortcut = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleSearchShortcut);
+
+    return () => {
+      document.removeEventListener("keydown", handleSearchShortcut);
+    };
+  }, []);
+
   const markAllRead = async () => {
     try {
       await callApi("/admin/notifications/mark-all-read", { method: "PATCH" });
@@ -133,58 +177,92 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
   return (
     <>
       <header className="bg-card/80 backdrop-blur-xl border-b border-border/50 px-6 py-4 sticky top-0 z-50">
-        <div className="flex items-center justify-between max-w-400 mx-auto">
+        <div className="flex flex-wrap items-center justify-between max-w-400 mx-auto">
           <div className="flex items-center space-x-4">
             <button
-              className="lg:hidden p-2 rounded-xl bg-card border border-border hover:bg-canvas-alt transition-all"
+              className="lg:hidden p-2 rounded-control bg-card border border-border hover:bg-canvas-alt transition-all"
               onClick={onMenuClick}
               type="button"
             >
               <Menu className="w-5 h-5 text-muted" />
             </button>
-
-            <div className="hidden lg:block min-w-[120px]">
-              <h1 className="text-xl md:text-2xl font-bold tracking-tight capitalize">{title}</h1>
-            </div>
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="hidden lg:flex w-9 h-9 rounded-full border border-slate-800 bg-slate-900/80 hover:bg-slate-800 items-center justify-center transition-all"
+            >
+              {sidebarCollapsed ? (
+                <ChevronRight className="w-5 h-5 text-white" />
+              ) : (
+                <ChevronLeft className="w-5 h-5 text-white" />
+              )}
+            </button>
           </div>
 
-          <div className="flex-1 max-w-md mx-8 hidden md:block">
+          <div className="relative order-3 basis-full max-w-none mx-0 mt-3 md:order-none md:basis-auto md:flex-1 md:max-w-md md:mx-8 md:mt-0">
             <div className="relative group">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-muted group-focus-within:text-teal-500 transition-colors w-4 h-4" />
               <input
                 type="text"
-                placeholder="Search..."
+                ref={searchInputRef}
+                placeholder="Search users, courses, or anything..."
+                title="Search users, courses, or anything... (Ctrl+K)"
                 value={effectiveSearchQuery}
                 onChange={(event) => {
                   const value = event.target.value;
+                  setShowQuickJump(value.trim().length > 0);
                   if (typeof onSearchChange === "function") {
                     onSearchChange(value);
                     return;
                   }
                   setInternalSearchQuery(value);
                 }}
-                className="w-full pl-12 pr-4 py-2.5 bg-canvas border border-border rounded-2xl text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
+                className="w-full pl-12 pr-16 py-2.5 bg-canvas border border-border rounded-control text-sm focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all outline-none"
               />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted border border-border rounded-md px-2 py-1 pointer-events-none">
+                Ctrl K
+              </span>
             </div>
+            {showQuickJump && effectiveSearchQuery.trim() && (
+              <div className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-card shadow-lg z-[120] overflow-hidden">
+                {QUICK_JUMP_PAGES.filter((item) =>
+                  item.label.toLowerCase().includes(effectiveSearchQuery.trim().toLowerCase()),
+                ).map((item) => (
+                  <button
+                    key={item.path}
+                    type="button"
+                    onClick={() => {
+                      navigate(item.path);
+                      setShowQuickJump(false);
+                      setInternalSearchQuery("");
+                    }}
+                    className="w-full text-left px-4 py-3 text-sm hover:bg-canvas-alt transition-colors"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center space-x-5">
             <div className="relative" ref={notificationRef}>
               <div
                 onClick={() => setNotifOpen((prev) => !prev)}
-                className="relative cursor-pointer p-2.5 hover:bg-canvas-alt rounded-xl transition-all group"
+                className="relative cursor-pointer p-2.5 hover:bg-canvas-alt rounded-control transition-all group"
               >
                 <Bell className="w-5 h-5 text-muted group-hover:rotate-12 transition-transform" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-orange-500 rounded-full border-2 border-card flex items-center justify-center text-[10px] font-black text-white">
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-red-500 rounded-full border-2 border-card flex items-center justify-center text-[10px] font-black text-white">
                     {unreadCount}
                   </span>
                 )}
               </div>
 
               {notifOpen && (
-                <div className="fixed md:absolute right-4 left-4 md:right-0 md:left-auto mt-4 md:w-96 bg-card border border-border/50 rounded-4xl shadow-[0_20px_50px_rgba(0,0,0,0.2)] z-[110] overflow-hidden">
-                  <div className="p-6 bg-linear-to-br from-teal-500/10 via-blue-500/5 to-transparent border-b border-border/50 flex items-center justify-between">
+                <div className="fixed md:absolute right-4 left-4 md:right-0 md:left-auto mt-4 md:w-96 bg-card border border-border rounded-card shadow-lg z-[110] overflow-hidden">
+                  <div className="px-4 py-3 bg-card border-b border-border flex items-center justify-between">
                     <div>
                       <h4 className="text-sm font-black text-main uppercase">Notifications</h4>
                       <p className="text-[10px] text-muted font-bold uppercase tracking-widest mt-0.5">
@@ -221,7 +299,7 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
                         <button
                           type="button"
                           onClick={fetchNotifications}
-                          className="mt-3 h-8 px-3 rounded-lg border border-border text-xs hover:bg-canvas-alt"
+                          className="mt-3 h-8 px-3 rounded-control border border-border text-xs hover:bg-canvas-alt"
                         >
                           Retry
                         </button>
@@ -245,7 +323,7 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
                       ))
                     ) : (
                       <div className="p-12 text-center">
-                        <div className="w-16 h-16 bg-canvas rounded-3xl flex items-center justify-center mx-auto mb-4 border border-border/50">
+                        <div className="w-16 h-16 bg-canvas rounded-card flex items-center justify-center mx-auto mb-4 border border-border/50">
                           <Bell className="w-8 h-8 text-muted/30" />
                         </div>
                         <p className="text-sm font-bold text-main">No Notifications</p>
@@ -261,27 +339,23 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
             <div className="relative" ref={dropdownRef}>
               <button
                 onClick={() => setDropdownOpen((prev) => !prev)}
-                className="flex items-center space-x-3 p-1 pr-3 rounded-2xl hover:bg-canvas-alt transition-all border border-transparent hover:border-border group"
+                className="flex items-center space-x-3 p-1 pr-3 rounded-control hover:bg-canvas-alt transition-all border border-transparent hover:border-border group"
                 type="button"
               >
-                <div className="relative">
-                  <img
-                    src={avatarUrl}
-                    className="w-9 h-9 rounded-xl shadow-md border border-border/50 group-hover:border-teal-500 transition-all object-cover"
-                    alt="Avatar"
-                  />
-                  <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-green-500 border-2 border-card rounded-full" />
+                <div className="w-9 h-9 rounded-full bg-orange-500 flex items-center justify-center text-white text-sm font-black">
+                  SA
                 </div>
-                <span className="text-sm font-bold text-main hidden lg:block">{displayName}</span>
+                <span className="text-sm font-bold text-main hidden lg:block">Super Admin</span>
+                <ChevronDown className="w-4 h-4 text-muted transition-transform" />
               </button>
 
               {dropdownOpen && (
-                <div className="absolute right-0 mt-4 w-72 bg-card/95 backdrop-blur-2xl border border-border/50 rounded-4xl shadow-[0_20px_50px_rgba(0,0,0,0.2)] z-[110] overflow-hidden">
-                  <div className="p-6 bg-linear-to-br from-teal-500/10 via-blue-500/5 to-transparent border-b border-border/50">
+                <div className="absolute right-0 mt-4 w-72 bg-card/95 backdrop-blur-2xl border border-border rounded-card shadow-lg z-[110] overflow-hidden">
+                  <div className="px-4 py-3 bg-card border-b border-border flex items-center gap-3">
                     <div className="flex items-center space-x-4 mb-4">
                       <img
                         src={avatarUrl}
-                        className="w-14 h-14 rounded-2xl shadow-xl border-2 border-white object-cover"
+                        className="w-14 h-14 rounded-control shadow-sm border-2 border-white object-cover"
                         alt="User"
                       />
                       <div className="min-w-0">
@@ -304,7 +378,7 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
                         navigate("/profile");
                         setDropdownOpen(false);
                       }}
-                      className="flex items-center w-full px-4 py-3.5 text-xs font-bold text-main hover:bg-teal-500 hover:text-white rounded-[1.2rem] transition-all group"
+                      className="flex items-center w-full px-4 py-3.5 text-xs font-bold text-main hover:bg-teal-500 hover:text-white rounded-control transition-all group"
                     >
                       <User className="mr-3 w-4 h-4 group-hover:scale-110 transition-transform" />{" "}
                       Profile
@@ -314,7 +388,7 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
                         navigate("/settings");
                         setDropdownOpen(false);
                       }}
-                      className="flex items-center w-full px-4 py-3.5 text-xs font-bold text-main hover:bg-teal-500 hover:text-white rounded-[1.2rem] transition-all group mt-1"
+                      className="flex items-center w-full px-4 py-3.5 text-xs font-bold text-main hover:bg-teal-500 hover:text-white rounded-control transition-all group mt-1"
                     >
                       <Settings className="mr-3 w-4 h-4 group-hover:rotate-45 transition-transform" />{" "}
                       Settings
@@ -324,7 +398,7 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
 
                     <button
                       onClick={() => setShowLogoutConfirm(true)}
-                      className="flex items-center w-full px-4 py-3.5 text-xs font-black text-red-500 hover:bg-red-500 hover:text-white rounded-[1.2rem] transition-all group"
+                      className="flex items-center w-full px-4 py-3.5 text-xs font-black text-red-500 hover:bg-red-500 hover:text-white rounded-control transition-all group"
                     >
                       <LogOut className="mr-3 w-4 h-4 group-hover:translate-x-1 transition-transform" />{" "}
                       Logout
@@ -339,20 +413,20 @@ const Header = ({ title, onMenuClick, searchQuery = "", onSearchChange }) => {
 
       {showLogoutConfirm && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
-          <div className="bg-card border border-border/50 rounded-4xl shadow-2xl p-8 w-80 text-center">
+          <div className="bg-card border border-border rounded-card shadow-lg p-6 w-80 text-center">
             <LogOut className="w-10 h-10 text-red-500 mx-auto mb-4" />
             <h3 className="text-sm font-black uppercase tracking-tight text-main mb-2">Logout</h3>
             <p className="text-xs text-muted mb-6">Are you sure you want to logout?</p>
             <div className="flex gap-3">
               <button
                 onClick={() => setShowLogoutConfirm(false)}
-                className="flex-1 py-3 rounded-[1.2rem] text-[10px] font-black uppercase tracking-widest border border-border hover:bg-canvas-alt transition-all"
+                className="flex-1 py-2.5 rounded-control text-[10px] font-black uppercase tracking-widest border border-border hover:bg-canvas-alt transition-all"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmLogout}
-                className="flex-1 py-3 rounded-[1.2rem] text-[10px] font-black uppercase tracking-widest bg-red-500 text-white hover:bg-red-600 transition-all"
+                className="flex-1 py-2.5 rounded-control text-[10px] font-black uppercase tracking-widest bg-red-500 text-white hover:bg-red-600 transition-all"
               >
                 Logout
               </button>

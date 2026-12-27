@@ -5,6 +5,7 @@ import cors from "cors";
 import path from "path";
 import { fileURLToPath } from "url";
 import healthRoutes from "./routes/healthRoutes.js";
+import buildLogger, { logDestination } from "./utils/logger.js";
 
 import { connectDB, sequelize } from "./config/db.js";
 import { createGracefulShutdown } from "./gracefulShutdown.js";
@@ -15,8 +16,10 @@ import userRoutes from "./routes/userRoutes.js";
 import courseRoutes from "./routes/courseRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
 import sidebarRoutes from "./routes/sidebarRoutes.js";
+import { closeVideoQueue } from "./queues/videoQueue.js";
 import aiRoutes from "./routes/aiRoutes.js";
 import flashcardRoutes from "./routes/flashcardRoutes.js";
+import quizRoutes from "./routes/quizRoutes.js";
 import communityRoutes from "./routes/communityRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
@@ -47,6 +50,7 @@ import requestContext from "./middleware/requestContext.js";
 import { errorHandler } from "./middleware/errorMiddleware.js";
 
 import { startTokenCleanup } from "./jobs/tokenCleanup.js";
+const log = buildLogger("SERVER");
 validateEnv();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -54,6 +58,13 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+
+if (!Number.isSafeInteger(trustProxyHops) || trustProxyHops < 0) {
+  throw new Error("TRUST_PROXY_HOPS must be a non-negative integer.");
+}
+
+app.set("trust proxy", trustProxyHops);
 // ================= SECURE CORS =================
 const envOrigins = process.env.FRONTEND_URL
   ? process.env.FRONTEND_URL.split(",").map((origin) => origin.trim())
@@ -94,7 +105,7 @@ app.use(
         }
       }
 
-      console.warn("Blocked by CORS");
+      log.warn("Request blocked by CORS");
       const corsError = new Error("Not allowed by CORS");
       corsError.status = 403;
       corsError.expose = true;
@@ -134,6 +145,7 @@ app.use("/api/analytics", analyticsRoutes);
 app.use("/api/sidebar", sidebarRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/flashcards", flashcardRoutes);
+app.use("/api/quiz", quizRoutes);
 app.use("/api/community", communityRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/admin", adminRoutes);
@@ -163,10 +175,18 @@ const PORT = process.env.PORT || 5000;
 
 const SHUTDOWN_TIMEOUT = 10_000;
 let server;
+// Drain buffered Pino output before the explicit exits used by startup and shutdown.
+const exitServer = (code) => {
+  logDestination.flushSync();
+  process.exit(code);
+};
 const shutdown = createGracefulShutdown({
+  exit: exitServer,
   getServer: () => server,
   database: sequelize,
+  afterDrain: closeVideoQueue,
   timeoutMs: SHUTDOWN_TIMEOUT,
+  logger: { log: (message) => log.info(message), error: (message) => log.error(message) },
 });
 process.once("SIGTERM", () => {
   void shutdown("SIGTERM");
@@ -177,23 +197,10 @@ process.once("SIGINT", () => {
 
 const startServer = async () => {
   try {
-    console.log("[STARTING] Backend startup");
-    console.log("[CHECK] Connecting to database...");
+    log.info("Backend startup");
+    log.info("Connecting to database...");
 
     await connectDB();
-
-    console.log("[OK] Database connected");
-
-    const isDevelopment = process.env.NODE_ENV !== "production";
-    const syncOptions = isDevelopment ? { alter: true } : {};
-
-    await sequelize.sync(syncOptions);
-
-    console.log(
-      isDevelopment
-        ? "[OK] Database schema synchronized (development auto-alter enabled)"
-        : "[OK] Database schema synchronized",
-    );
 
     server = http.createServer(app);
 
@@ -201,18 +208,17 @@ const startServer = async () => {
     server.headersTimeout = 65_000;
     server.keepAliveTimeout = 60_000;
     server.on("error", () => {
-      console.error("[FAILED] Backend HTTP server error.");
+      log.error("Backend HTTP server error.");
       process.exitCode = 1;
     });
     startTokenCleanup();
     server.listen(PORT, () => {
-      console.log(`[READY] Backend: http://localhost:${PORT}`);
-      console.log(`[INFO] Allowed frontend origins: ${allowedOrigins.join(", ")}`);
-      console.log("[INFO] Keep this terminal open. Press Ctrl+C to stop the backend.");
+      log.info({ port: PORT }, "Backend listening");
+      log.debug({ originCount: allowedOrigins.length }, "Frontend origins configured");
     });
   } catch {
-    console.error("[FAILED] Backend startup failed:");
-    process.exit(1);
+    log.error("Backend startup failed");
+    exitServer(1);
   }
 };
 

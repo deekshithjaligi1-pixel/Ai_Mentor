@@ -30,6 +30,12 @@ export const getAIVideo = async (payload, { signal, timeoutMs = AI_REQUEST_TIMEO
               "The AI service returned no video URL.",
               { retryable: true },
             );
+        } else if (data?.status === "processing" && !data?.jobId) {
+          throw new AIGenerationError(
+            "service",
+            "This lesson is already being generated. Please retry shortly.",
+            { retryable: true },
+          );
         } else if (typeof data?.jobId !== "string" || !data.jobId.trim()) {
           throw new AIGenerationError("invalid_response", "The AI service returned no job ID.", {
             retryable: true,

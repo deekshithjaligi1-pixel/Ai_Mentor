@@ -116,9 +116,9 @@ export default function AddAdminModal({
       aria-modal="true"
       aria-labelledby="add-admin-modal-title"
     >
-      <div className="bg-card border border-border text-main w-full max-w-md rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
-        <div className="flex flex-row items-center justify-between gap-4 border-b border-border bg-gradient-to-r from-teal-500/5 to-transparent p-6">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+      <div className="bg-card border border-border text-main w-full max-w-md rounded-card shadow-lg overflow-hidden animate-in zoom-in-95 duration-200">
+        <div className="flex flex-row items-center justify-between gap-4 border-b border-border p-6">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
             <UserRoundPlus size={24} />
           </div>
 
@@ -138,7 +138,7 @@ export default function AddAdminModal({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close modal"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border text-muted transition-all duration-200 hover:border-red-500 hover:bg-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-border text-muted transition-all duration-200 hover:border-red-500 hover:bg-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -161,7 +161,7 @@ export default function AddAdminModal({
               value={formData.fullName}
               onChange={(e) => handleChange("fullName", e.target.value)}
               disabled={isSubmitting || isSuccess}
-              className={`w-full h-12 px-4 rounded-2xl bg-canvas border ${
+              className={`w-full h-10 px-3.5 rounded-control bg-canvas border ${
                 errors.fullName ? "border-red-500" : "border-border"
               } focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 outline-none transition-all font-medium text-sm text-main placeholder:text-muted/50`}
             />
@@ -185,7 +185,7 @@ export default function AddAdminModal({
               value={formData.email}
               onChange={(e) => handleChange("email", e.target.value)}
               disabled={isSubmitting || isSuccess}
-              className={`w-full h-12 px-4 rounded-2xl bg-canvas border ${
+              className={`w-full h-10 px-3.5 rounded-control bg-canvas border ${
                 errors.email ? "border-red-500" : "border-border"
               } focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 outline-none transition-all font-medium text-sm text-main placeholder:text-muted/50`}
             />
@@ -207,7 +207,7 @@ export default function AddAdminModal({
               value={formData.role}
               onChange={(e) => handleChange("role", e.target.value)}
               disabled={isSubmitting || isSuccess}
-              className={`w-full h-12 px-4 rounded-2xl bg-canvas border ${
+              className={`w-full h-10 px-3.5 rounded-control bg-canvas border ${
                 errors.role ? "border-red-500" : "border-border"
               } focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 outline-none transition-all font-bold text-sm text-main`}
             >
@@ -228,7 +228,7 @@ export default function AddAdminModal({
           {/* Send Invitation Checkbox */}
           <label
             htmlFor="send-invitation-checkbox"
-            className="flex items-center gap-3 p-3.5 rounded-2xl bg-canvas border border-border cursor-pointer hover:border-teal-500/50 transition-all select-none"
+            className="flex items-center gap-3 p-3.5 rounded-control bg-canvas border border-border cursor-pointer hover:border-teal-500/50 transition-all select-none"
           >
             <input
               id="send-invitation-checkbox"
@@ -243,14 +243,14 @@ export default function AddAdminModal({
 
           {/* API Error Feedback */}
           {submitError && (
-            <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-500 text-xs font-bold">
+            <div className="p-3.5 rounded-control bg-red-500/10 border border-red-500/20 text-red-500 text-xs font-bold">
               {submitError}
             </div>
           )}
 
           {/* Success Feedback */}
           {isSuccess && (
-            <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-teal-500 text-xs font-bold flex items-center gap-2">
+            <div className="p-3.5 rounded-control bg-teal-500/10 border border-teal-500/20 text-teal-500 text-xs font-bold flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>Admin created successfully!</span>
             </div>
@@ -262,7 +262,7 @@ export default function AddAdminModal({
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="flex-1 h-12 rounded-2xl border border-border font-bold uppercase tracking-widest text-[11px] text-main hover:bg-canvas-alt transition-all disabled:opacity-50"
+              className="flex-1 h-10 rounded-control border border-border font-bold uppercase tracking-widest text-[11px] text-main hover:bg-canvas-alt transition-all disabled:opacity-50"
             >
               Cancel
             </button>
@@ -270,7 +270,7 @@ export default function AddAdminModal({
             <button
               type="submit"
               disabled={isSubmitting || isSuccess}
-              className="flex-2 h-12 rounded-2xl bg-teal-500 text-white font-bold uppercase tracking-widest text-[11px] hover:bg-teal-600 shadow-xl shadow-teal-500/20 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              className="flex-2 h-10 rounded-control bg-teal-500 text-white font-bold uppercase tracking-widest text-[11px] hover:bg-teal-600 shadow-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{isSubmitting ? "Creating..." : "Create admin"}</span>

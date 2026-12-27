@@ -250,6 +250,13 @@
     }
   },
   "analytics": {
+    "export_report": "Exporter le rapport",
+    "export_preparing": "Pr?paration du rapport pour l'impression...",
+    "export_error": "Impossible d'ouvrir la fen?tre d'impression. Veuillez r?essayer.",
+    "report_title": "Rapport d'analyse de l'apprentissage",
+    "report_student": "?tudiant",
+    "report_date_range": "P?riode",
+    "report_created": "Cr?? le",
     "title": "Analytique",
     "subtitle": "Suivez vos progrès d'apprentissage",
     "loading": "Chargement des analyses...",
@@ -351,6 +358,14 @@
       "empty": "Terminez un cours ou étudiez 3 jours de suite pour obtenir votre première réussite."
     },
     "hours_unit": "h",
+    "weekly_study_time_title": "Temps d'étude hebdomadaire",
+    "weekly_study_time_subtitle": "Heures étudiées chaque jour cette semaine",
+    "weekly_study_time_hours_value": "{{value}} heures",
+    "weekly_study_time_aria": "Temps d'étude hebdomadaire : total de {{total}} heures, le plus le {{day}}",
+    "weekly_study_time_col_day": "Jour",
+    "weekly_study_time_col_hours": "Heures",
+    "weekly_study_time_empty_title": "Aucun temps d'étude enregistré cette semaine",
+    "weekly_study_time_empty_hint": "Vos heures d'étude apparaîtront ici dès que vous commencerez à apprendre.",
     "this_week": "cette semaine",
     "completion_breakdown": {
       "title": "Répartition de l'Achèvement",
@@ -364,6 +379,12 @@
       "status_header": "Statut",
       "count_header": "Cours",
       "percentage_header": "Pourcentage"
+    },
+    "course_progress": {
+      "title": "Progression des cours",
+      "empty_state_message": "Inscrivez-vous à un cours pour voir votre progression",
+      "lessons_completed": "{{completed}} / {{total}} leçons",
+      "progress_aria": "Progression de {{title}} : {{progress}}%"
     }
   },
   "discussions": {
@@ -494,5 +515,34 @@
     "continue_learning": "Continuer l'Apprentissage",
     "download": "Télécharger le Certificat",
     "generating": "Génération..."
+  },
+  "assistant": {
+    "errors": {
+      "config": "L’assistant IA est indisponible. Réessayez plus tard.",
+      "rate_limited": "Trop de requêtes. Veuillez patienter un instant avant de réessayer.",
+      "unavailable": "Le service IA est temporairement indisponible. Réessayez bientôt.",
+      "timeout": "Le service IA a mis trop de temps à répondre. Réessayez.",
+      "generic": "L’assistant IA est indisponible. Réessayez plus tard.",
+      "malformed_response": "L’assistant IA n’a pas pu générer de réponse. Réessayez.",
+      "moderated": "Je peux vous aider à explorer ce sujet de manière sûre et pédagogique. Veuillez reformuler votre question.",
+      "network": "Le service IA est temporairement indisponible. Réessayez bientôt."
+    },
+    "responses": {
+      "out_of_scope": "Je peux vous aider à apprendre sur cette plateforme. Voulez-vous que je vous explique un sujet de vos cours ?",
+      "unknown": "Inconnu",
+      "student": "Étudiant",
+      "open_route": "Vous pouvez ouvrir {{route}}.",
+      "no_courses": "Vous n'êtes inscrit à aucun cours.",
+      "course_list": "Bonjour {{name}}, vous êtes inscrit aux cours suivants :\n\n{{courses}}",
+      "no_preferences": "Aucune préférence d'apprentissage trouvée.",
+      "preferences": "Objectif d'apprentissage : {{goal}}\nNiveau d'expérience : {{experience}}\nType d'explication : {{explanation}}\nStyle d'apprentissage : {{style}}\nRythme d'enseignement : {{pace}}\nType d'exemple : {{examples}}\nDomaine ciblé : {{focus}}",
+      "no_active_lesson": "Je n'ai pas trouvé de leçon active.",
+      "current_lesson": "Vous étiez en train d'étudier {{lesson}} dans {{course}}.",
+      "settings": "Thème : {{theme}}\nLangue : {{language}}",
+      "progress": "Bonjour {{name}},\nVous êtes inscrit à {{courseCount}} cours.\nNombre total de leçons terminées : {{completedCount}}\n{{courseProgress}}",
+      "take_you_there": "Je peux vous y conduire.",
+      "empty_response": "Je n'ai pas pu générer de réponse. Veuillez essayer une autre question.",
+      "course_progress_line": "{{course}} : {{completedCount}} leçons terminées"
+    }
   }
 }

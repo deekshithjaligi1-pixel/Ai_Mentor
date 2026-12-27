@@ -250,6 +250,13 @@
     }
   },
   "analytics": {
+    "export_report": "Bericht exportieren",
+    "export_preparing": "Bericht wird zum Drucken vorbereitet...",
+    "export_error": "Der Druckdialog konnte nicht ge?ffnet werden. Bitte erneut versuchen.",
+    "report_title": "Lernanalysebericht",
+    "report_student": "Lernender",
+    "report_date_range": "Zeitraum",
+    "report_created": "Erstellt am",
     "title": "Analytik",
     "subtitle": "Verfolgen Sie Ihren Lernfortschritt",
     "loading": "Analysen werden geladen...",
@@ -351,6 +358,14 @@
       "empty": "Schließe einen Kurs ab oder lerne 3 Tage hintereinander, um deinen ersten Erfolg zu erzielen."
     },
     "hours_unit": "Std.",
+    "weekly_study_time_title": "Wöchentliche Lernzeit",
+    "weekly_study_time_subtitle": "Stunden, die Sie diese Woche an jedem Tag gelernt haben",
+    "weekly_study_time_hours_value": "{{value}} Stunden",
+    "weekly_study_time_aria": "Wöchentliche Lernzeit: insgesamt {{total}} Stunden, am meisten am {{day}}",
+    "weekly_study_time_col_day": "Tag",
+    "weekly_study_time_col_hours": "Stunden",
+    "weekly_study_time_empty_title": "Diese Woche wurde keine Lernzeit erfasst",
+    "weekly_study_time_empty_hint": "Ihre Lernstunden erscheinen hier, sobald Sie mit dem Lernen beginnen.",
     "this_week": "diese Woche",
     "completion_breakdown": {
       "title": "Abschlussübersicht",
@@ -364,6 +379,12 @@
       "status_header": "Status",
       "count_header": "Kurse",
       "percentage_header": "Prozentsatz"
+    },
+    "course_progress": {
+      "title": "Kursfortschritt",
+      "empty_state_message": "Melde dich für einen Kurs an, um deinen Fortschritt zu sehen",
+      "lessons_completed": "{{completed}} / {{total}} Lektionen",
+      "progress_aria": "{{title}} Fortschritt: {{progress}}%"
     }
   },
   "discussions": {
@@ -494,5 +515,34 @@
     "continue_learning": "Weiterlernen",
     "download": "Zertifikat herunterladen",
     "generating": "Wird generiert..."
+  },
+  "assistant": {
+    "errors": {
+      "config": "Der KI-Assistent ist derzeit nicht verfügbar. Bitte versuchen Sie es später erneut.",
+      "rate_limited": "Zu viele Anfragen. Bitte warten Sie kurz und versuchen Sie es erneut.",
+      "unavailable": "Der KI-Dienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut.",
+      "timeout": "Der KI-Dienst hat zu lange für eine Antwort gebraucht. Bitte versuchen Sie es erneut.",
+      "generic": "Der KI-Assistent ist nicht verfügbar. Bitte versuchen Sie es später erneut.",
+      "malformed_response": "Der KI-Assistent konnte keine Antwort erstellen. Bitte versuchen Sie es erneut.",
+      "moderated": "Ich kann Ihnen helfen, dieses Thema sicher und lehrreich zu erkunden. Bitte formulieren Sie Ihre Frage anders.",
+      "network": "Der KI-Dienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut."
+    },
+    "responses": {
+      "out_of_scope": "Ich kann dir bei deinen Kursen und beim Lernen auf dieser Plattform helfen. Soll ich ein Kursthema erklären?",
+      "unknown": "Unbekannt",
+      "student": "Lernende Person",
+      "open_route": "Sie können {{route}} öffnen.",
+      "no_courses": "Sie sind in keinem Kurs eingeschrieben.",
+      "course_list": "Hallo {{name}}, Sie sind in folgenden Kursen eingeschrieben:\n\n{{courses}}",
+      "no_preferences": "Keine Lernpräferenzen gefunden.",
+      "preferences": "Lernziel: {{goal}}\nErfahrungsstufe: {{experience}}\nErklärungsart: {{explanation}}\nLernstil: {{style}}\nLerntempo: {{pace}}\nBeispielart: {{examples}}\nSchwerpunkt: {{focus}}",
+      "no_active_lesson": "Ich konnte keine aktive Lektion finden.",
+      "current_lesson": "Sie haben zuletzt {{lesson}} in {{course}} gelernt.",
+      "settings": "Design: {{theme}}\nSprache: {{language}}",
+      "progress": "Hallo {{name}},\nSie sind in {{courseCount}} Kurs(en) eingeschrieben.\nAbgeschlossene Lektionen insgesamt: {{completedCount}}\n{{courseProgress}}",
+      "take_you_there": "Ich kann Sie dorthin bringen.",
+      "empty_response": "Ich konnte keine Antwort erstellen. Bitte stellen Sie eine andere Frage.",
+      "course_progress_line": "{{course}}: {{completedCount}} Lektionen abgeschlossen"
+    }
   }
 }

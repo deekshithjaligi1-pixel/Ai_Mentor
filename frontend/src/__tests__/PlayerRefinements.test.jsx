@@ -1,15 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import LessonPicker from "../components/learning/LessonPicker";
 import SpeedMenu from "../components/video/SpeedMenu";
 import CaptionsGlyph from "../components/video/CaptionsGlyph";
 import GenerationFailure from "../components/video/GenerationFailure";
+import VideoPlayer from "../components/video/VideoPlayer";
+
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+
 describe("Player refinement controls", () => {
   it("selects a speed, restores focus and keeps its menu in the fullscreen player", () => {
     const Harness = () => {
@@ -48,6 +53,7 @@ describe("Player refinement controls", () => {
     fireEvent.click(trigger);
     expect(screen.getByRole("menu")).toBeTruthy();
   });
+
   it("uses outline and filled caption glyphs", () => {
     const { container, rerender } = render(<CaptionsGlyph active={false} />);
     expect(container.querySelector("rect").getAttribute("fill")).toBe("none");
@@ -55,6 +61,7 @@ describe("Player refinement controls", () => {
     expect(container.querySelector("rect").getAttribute("fill")).toBe("currentColor");
     expect(container.querySelector("path").getAttribute("stroke")).toBe("#111318");
   });
+
   it("does not expose raw diagnostics or offer retry for expired authentication", () => {
     render(
       <GenerationFailure
@@ -66,6 +73,7 @@ describe("Player refinement controls", () => {
     expect(screen.queryByText("private diagnostic")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
+
   it("offers status recovery for a known job and warns on uncertain submission", () => {
     const retry = vi.fn();
     const { rerender } = render(
@@ -156,5 +164,146 @@ describe("Caption appearance settings", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /Font size/ }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "150%" }));
     expect(prefs).toHaveBeenCalledWith(expect.objectContaining({ fontSize: 150 }));
+  });
+});
+
+describe("Lesson VideoPlayer controls and recovery", () => {
+  const createBaseProps = () => ({
+    title: "Intro Lesson",
+    moduleTitle: "Module 1",
+    aiVideoUrl: "/videos/sample.mp4",
+    selectedCelebrity: "SRK",
+    activeCaption: "",
+    isAIVideoLoading: false,
+    isPlaying: false,
+    volume: 0.8,
+    isMuted: false,
+    progress: 25,
+    isFullscreen: false,
+    duration: 120,
+    currentTime: 30,
+    togglePlay: vi.fn(),
+    handleVolumeChange: vi.fn(),
+    toggleMute: vi.fn(),
+    toggleFullscreen: vi.fn(),
+    handleProgress: vi.fn(),
+    formatTime: (secs) => {
+      const m = Math.floor(secs / 60);
+      const s = Math.floor(secs % 60);
+      return `${m}:${String(s).padStart(2, "0")}`;
+    },
+    onPlaybackChange: vi.fn(),
+  });
+
+  it("renders elapsed and remaining time and triggers playback, mute, and fullscreen controls", () => {
+    const props = createBaseProps();
+    const Wrapper = () => {
+      const containerRef = useRef(null);
+      const videoRef = useRef(null);
+      return <VideoPlayer {...props} playerContainerRef={containerRef} videoRef={videoRef} />;
+    };
+
+    render(<Wrapper />);
+    expect(screen.getByText(/0:30/)).toBeTruthy();
+    expect(screen.getByText(/1:30/)).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "learning.workspace.play_pause" })[0]);
+    expect(props.togglePlay).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "learning.workspace.mute" }));
+    expect(props.toggleMute).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "learning.workspace.fullscreen" }));
+    expect(props.toggleFullscreen).toHaveBeenCalled();
+  });
+
+  it("retries protected downloads with the learner token and releases the blob", async () => {
+    const path = "/api/ai/video/1/82a136a0-5241-4f33-b84c-a234c95ffffd.mp4";
+    const download = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response("video"));
+    vi.stubGlobal("fetch", download);
+    const revoke = vi.fn();
+    class TestURL extends URL {
+      static createObjectURL = () => "blob:lesson";
+      static revokeObjectURL = revoke;
+    }
+    vi.stubGlobal("URL", TestURL);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    localStorage.setItem("token", "learner-test-token");
+    try {
+      const { container, unmount } = render(
+        <VideoPlayer
+          {...createBaseProps()}
+          aiVideoUrl={path}
+          playerContainerRef={{ current: null }}
+          videoRef={{ current: null }}
+        />,
+      );
+      await screen.findByRole("alert");
+      fireEvent.click(screen.getByRole("button", { name: "learning.workspace.retry" }));
+      await waitFor(() =>
+        expect(container.querySelector("video").getAttribute("src")).toBe("blob:lesson"),
+      );
+      expect(download).toHaveBeenCalledTimes(2);
+      for (const [url, options] of download.mock.calls) {
+        expect(url.endsWith(path)).toBe(true);
+        expect(options.headers.get("Authorization")).toBe("Bearer learner-test-token");
+      }
+      unmount();
+      expect(revoke).toHaveBeenCalledWith("blob:lesson");
+    } finally {
+      localStorage.removeItem("token");
+    }
+  });
+
+  it("shows recoverable fallback UI on video error and retries loading on click", () => {
+    const props = createBaseProps();
+    const Wrapper = () => {
+      const containerRef = useRef(null);
+      const videoRef = useRef(null);
+      return <VideoPlayer {...props} playerContainerRef={containerRef} videoRef={videoRef} />;
+    };
+
+    const { container } = render(<Wrapper />);
+    const video = container.querySelector("video");
+    const loadSpy = vi.spyOn(video, "load").mockImplementation(() => {});
+
+    fireEvent.error(video);
+    expect(screen.getByRole("alert").textContent).toContain("learning.workspace.video_error");
+    expect(props.onPlaybackChange).toHaveBeenCalledWith(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "learning.workspace.retry" }));
+    expect(loadSpy).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("hides fullscreen control when fullscreen is unsupported", () => {
+    const props = createBaseProps();
+    const originalFullscreenEnabled = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "fullscreenEnabled",
+    );
+    Object.defineProperty(document, "fullscreenEnabled", {
+      configurable: true,
+      value: false,
+    });
+
+    try {
+      const Wrapper = () => {
+        const containerRef = useRef(null);
+        const videoRef = useRef(null);
+        return <VideoPlayer {...props} playerContainerRef={containerRef} videoRef={videoRef} />;
+      };
+      render(<Wrapper />);
+      expect(screen.queryByRole("button", { name: "learning.workspace.fullscreen" })).toBeNull();
+    } finally {
+      if (originalFullscreenEnabled) {
+        Object.defineProperty(Document.prototype, "fullscreenEnabled", originalFullscreenEnabled);
+      } else {
+        delete document.fullscreenEnabled;
+      }
+    }
   });
 });

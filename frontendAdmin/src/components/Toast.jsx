@@ -45,7 +45,7 @@ function ToastItem({ toast, onDismiss }) {
   // Shrink progress bar over 4 seconds
   useEffect(() => {
     const start = Date.now();
-    const duration = 4000;
+    const duration = toast.duration || 4000;
     const interval = setInterval(() => {
       const elapsed = Date.now() - start;
       const remaining = Math.max(0, 100 - (elapsed / duration) * 100);
@@ -53,13 +53,13 @@ function ToastItem({ toast, onDismiss }) {
       if (remaining <= 0) clearInterval(interval);
     }, 30);
     return () => clearInterval(interval);
-  }, []);
+  }, [toast.duration]);
 
   return (
     <div
       className={`
-        relative w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-border
-        bg-card shadow-2xl overflow-hidden pointer-events-auto
+        relative w-80 max-w-[calc(100vw-2rem)] rounded-card border border-border
+        bg-card shadow-lg overflow-hidden pointer-events-auto
         transition-all duration-300 ease-out
         ${config.bg}
     ${visible ? "translate-y-0 opacity-100" : "-translate-y-4 opacity-0"}
@@ -69,9 +69,20 @@ function ToastItem({ toast, onDismiss }) {
       <div className="flex items-start gap-3 px-4 pt-4 pb-3">
         <Icon className={`w-5 h-5 mt-0.5 shrink-0 ${config.iconColor}`} />
         <p className="text-sm font-medium text-main leading-relaxed flex-1 pr-2">{toast.message}</p>
+        {toast.action && (
+          <button
+            onClick={() => {
+              toast.action.onClick();
+              onDismiss(toast.id);
+            }}
+            className="shrink-0 text-sm font-semibold text-teal-500 hover:text-teal-600 focus-visible:outline-2 focus-visible:outline-offset-2 rounded"
+          >
+            {toast.action.label}
+          </button>
+        )}
         <button
           onClick={() => onDismiss(toast.id)}
-          className="shrink-0 w-6 h-6 rounded-lg flex items-center justify-center text-muted hover:text-main hover:bg-canvas-alt transition-all"
+          className="shrink-0 w-6 h-6 rounded-control flex items-center justify-center text-muted hover:text-main hover:bg-canvas-alt transition-all"
         >
           <X className="w-3.5 h-3.5" />
         </button>

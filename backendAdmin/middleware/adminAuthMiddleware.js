@@ -15,8 +15,7 @@ export const protectAdmin = async (req, res, next) => {
   }
 
   try {
-    const jwtSecret = process.env.JWT_SECRET || "fallback_secret";
-    const decoded = jwt.verify(token, jwtSecret);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
     req.admin = await Admin.findByPk(decoded.id);
 
     if (!req.admin) {

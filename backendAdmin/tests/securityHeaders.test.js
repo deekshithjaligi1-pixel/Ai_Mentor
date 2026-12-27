@@ -5,6 +5,7 @@ import express from "express";
 import { securityHeaders } from "../config/securityHeaders.js";
 
 process.env.NODE_ENV = "test";
+process.env.JWT_SECRET = "ci-test-jwt-secret";
 
 const getHeaders = async (app, path = "/ping") => {
   const server = http.createServer(app);

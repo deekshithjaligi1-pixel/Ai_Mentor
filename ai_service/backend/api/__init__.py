@@ -38,13 +38,18 @@ from backend.services.job_tracker import (
     remove_failed_generation_cache,
     shutdown_failed_jobs,
 )
-from backend.services.lesson_pipeline import process_lesson, run_tracked_lesson
+from backend.services.lesson_pipeline import (
+    download_avatar_source,
+    process_lesson,
+    run_tracked_lesson,
+)
 from backend.services.media_processor import (
     VIDEO_HEIGHT,
     VIDEO_WIDTH,
     build_avatar_normalization_args,
     build_fallback_ffmpeg_args,
     build_landscape_video_filter,
+    apply_ai_disclosure_watermark,
     check_ffmpeg,
     generate_tts,
     get_celebrity_video,
@@ -54,7 +59,14 @@ from backend.services.media_processor import (
 from backend.services.providers import manager as provider_manager
 from backend.services.providers.gemini_provider import gemini_client
 from backend.services.providers.groq_provider import groq_client
-from backend.utils.subtitles import write_subtitles
+from backend.utils.subtitles import (
+    DEFAULT_PROBE_TIMEOUT,
+    MediaProbeError,
+    MediaProbeTimeoutError,
+    get_audio_duration,
+    run_ffprobe,
+    write_subtitles,
+)
 
 generate_flashcards = provider_manager.generate_flashcards
 generate_lesson_script = provider_manager.generate_lesson_script
@@ -87,14 +99,19 @@ __all__ = [
     "active_jobs",
     "asyncio",
     "app",
+    "DEFAULT_PROBE_TIMEOUT",
+    "MediaProbeError",
+    "MediaProbeTimeoutError",
     "build_avatar_normalization_args",
     "build_fallback_ffmpeg_args",
     "build_landscape_video_filter",
+    "apply_ai_disclosure_watermark",
     "check_ffmpeg",
     "cloudinary",
     "compute_base_filename",
     "compute_cache_key",
     "create_avatar_video",
+    "download_avatar_source",
     "generate_flashcards",
     "generate_lesson",
     "generate_lesson_script",
@@ -103,6 +120,7 @@ __all__ = [
     "generate_tts",
     "generation_cache",
     "gemini_client",
+    "get_audio_duration",
     "get_job_status",
     "get_voices",
     "get_celebrity_video",
@@ -118,6 +136,7 @@ __all__ = [
     "queue_job",
     "remove_failed_generation_cache",
     "requests",
+    "run_ffprobe",
     "run_ffmpeg_command",
     "run_tracked_lesson",
     "shutdown_failed_jobs",

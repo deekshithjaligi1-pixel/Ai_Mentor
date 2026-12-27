@@ -1,6 +1,7 @@
 import { apiFetch as fetch } from "../lib/api";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { Helmet } from "react-helmet-async";
 
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -20,12 +21,119 @@ import LessonActions from "../components/learning/LessonActions";
 import "../components/learning/learning-workspace.css";
 import { buildCuesFromText, hasTranscriptText } from "../service/transcript";
 import FlashcardStudy from "../components/learning/FlashcardStudy";
+import CompletedCourseFeedback from "../components/common/CompletedCourseFeedback";
+import { isEligibleForCompletedFeedback } from "../lib/courseFeedback";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 
 import { ChevronRight, Home } from "lucide-react";
 
 const TRANSCRIPT_PANEL_ID = "lesson-transcript-panel";
+
+export function QuizResultsView({ result, courseId, navigate, onRetry, retryLoading }) {
+  const [filter, setFilter] = useState("all");
+  const questions = Array.isArray(result?.questions) ? result.questions : [];
+
+  const filteredQuestions = questions.filter((question) => {
+    const correct = question.isCorrect ?? question.is_correct;
+    if (filter === "correct") return correct === true;
+    if (filter === "incorrect") return correct === false;
+    return true;
+  });
+
+  const correctCount = result?.correctCount ?? result?.correct_count;
+  const incorrectCount = result?.incorrectCount ?? result?.incorrect_count;
+
+  return (
+    <main className="min-h-screen p-4 sm:p-8">
+      <section className="mx-auto max-w-4xl space-y-6">
+        <h1 className="text-2xl font-bold" id="quiz-results-title">
+          Quiz Results
+        </h1>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {result?.score !== undefined && (
+            <p className="rounded-lg border p-4">Score: {result.score}%</p>
+          )}
+          {correctCount !== undefined && (
+            <p className="rounded-lg border p-4">Correct: {correctCount}</p>
+          )}
+          {incorrectCount !== undefined && (
+            <p className="rounded-lg border p-4">Incorrect: {incorrectCount}</p>
+          )}
+        </div>
+
+        {result?.completed !== undefined && (
+          <p role="status">Status: {result.completed ? "Completed" : "Incomplete"}</p>
+        )}
+
+        <h2 className="text-xl font-semibold">Answer Review</h2>
+
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter questions">
+          {["all", "correct", "incorrect"].map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+              className="rounded-lg border px-4 py-2"
+            >
+              {value === "all" ? "All" : value === "correct" ? "Correct" : "Incorrect"}
+            </button>
+          ))}
+        </div>
+
+        {filteredQuestions.length === 0 ? (
+          <p>No questions available for this filter.</p>
+        ) : (
+          filteredQuestions.map((question, index) => (
+            <article key={question.id ?? index} className="min-w-0 space-y-3 rounded-lg border p-4">
+              <h3 className="break-words font-semibold">
+                {question.question || `Question ${index + 1}`}
+              </h3>
+              <p className="break-words">
+                Your answer:{" "}
+                {question.userAnswer ??
+                  question.user_answer ??
+                  question.selectedAnswer ??
+                  "Not available"}
+              </p>
+              <p className="break-words">
+                Correct answer:{" "}
+                {question.correctAnswer ??
+                  question.correct_answer ??
+                  (Array.isArray(question.options) && Number.isInteger(question.correct_index)
+                    ? question.options[question.correct_index]
+                    : "Not available")}
+              </p>
+              {question.explanation && (
+                <p className="break-words">Explanation: {question.explanation}</p>
+              )}
+            </article>
+          ))
+        )}
+
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            disabled={!onRetry || retryLoading}
+            onClick={onRetry}
+            className="rounded-lg border px-4 py-2 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {retryLoading ? "Generating Quiz..." : "Retry Quiz"}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`/course-preview/${courseId}`, { replace: true })}
+            className="rounded-lg border px-4 py-2"
+          >
+            Return to Course
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
 
 export default function Learning() {
   const { t } = useTranslation();
@@ -35,7 +143,13 @@ export default function Learning() {
   const { user, updateUser } = useAuth();
   const [learningData, setLearningData] = useState(null);
   const [isCelebrityModalOpen, setIsCelebrityModalOpen] = useState(false);
-
+  const [quizAttempt, setQuizAttempt] = useState(null);
+  const [quizAnswers, setQuizAnswers] = useState({});
+  const [isQuizLoading, setIsQuizLoading] = useState(false);
+  const [isQuizSubmitting, setIsQuizSubmitting] = useState(false);
+  const [quizError, setQuizError] = useState("");
+  const [courseAnnouncements, setCourseAnnouncements] = useState([]);
+  const [unreadAnnouncements, setUnreadAnnouncements] = useState(0);
   // Captions state
   const [captions, setCaptions] = useState([]);
   const [activeCaption, setActiveCaption] = useState("");
@@ -58,6 +172,7 @@ export default function Learning() {
   const [isNavigating, setIsNavigating] = useState(false);
   const [aiVideoUrl, setAiVideoUrl] = useState(null);
   const [isAIVideoLoading, setIsAIVideoLoading] = useState(false);
+  const [generationStage, setGenerationStage] = useState(null);
   const [isTranscriptFetching, setIsTranscriptFetching] = useState(false);
   const [transcriptError, setTranscriptError] = useState(null);
   const [generatedTextContent, setGeneratedTextContent] = useState("");
@@ -66,6 +181,9 @@ export default function Learning() {
   const [isFlashcardStudyOpen, setIsFlashcardStudyOpen] = useState(false);
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
   const [isTranscriptDrawer, setIsTranscriptDrawer] = useState(false);
+  const [isCompletingLesson, setIsCompletingLesson] = useState(false);
+  const [completionError, setCompletionError] = useState("");
+  const completingLessonRef = useRef(false);
 
   const transcriptToggleRef = useRef(null);
   const videoRef = useRef(null);
@@ -326,6 +444,7 @@ export default function Learning() {
       setIsTranscriptFetching(false);
       setTranscriptError(null);
       setAiGenerationError(null);
+      setGenerationStage(null);
       return;
     }
 
@@ -395,6 +514,7 @@ export default function Learning() {
       setCaptions([]);
       setActiveCaption("");
       setAiGenerationError(null);
+      setGenerationStage(null);
       setGeneratedTextContent("");
       setAiVideoUrl(null);
       setIsPlaying(false);
@@ -448,6 +568,9 @@ export default function Learning() {
         const result = await pollAIVideoStatus({
           jobId: data.jobId,
           signal,
+          onProgress: ({ stage }) => {
+            if (!isStale()) setGenerationStage(stage);
+          },
           fetchStatus: (jobId, { signal: requestSignal }) =>
             fetch(`/api/ai/status/${jobId}`, { headers: authHeaders(), signal: requestSignal }),
         });
@@ -548,10 +671,159 @@ export default function Learning() {
     (course) => Number(course.courseId) === Number(courseId),
   )?.progress;
   const isCurrentLessonCompleted = currentCourseProgress?.completedLessons?.some(
-    (completedLesson) => Number(completedLesson.lessonId) === Number(currentLesson?.id),
+    (completedLesson) => String(completedLesson.lessonId) === String(currentLesson?.id),
+  );
+  const isStaffUser = ["admin", "superadmin"].includes(user?.role);
+  const isEnrolledLearner = Boolean(
+    user?.purchasedCourses?.some((course) => Number(course.courseId) === Number(courseId)),
   );
 
-  // ─── Helper functions ───
+  useEffect(() => {
+    if (!courseId || (!isEnrolledLearner && !isStaffUser)) return;
+    let cancelled = false;
+
+    const loadCourseAnnouncements = async () => {
+      try {
+        const res = await fetch(`/api/notifications/courses/${courseId}/announcements`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) {
+          setCourseAnnouncements(Array.isArray(data.announcements) ? data.announcements : []);
+          setUnreadAnnouncements(Number(data.unreadCount || 0));
+        }
+      } catch {
+        // Non-blocking: learning player should continue working normally
+      }
+    };
+
+    loadCourseAnnouncements();
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, isEnrolledLearner, isStaffUser]);
+
+  const handleMarkAnnouncementRead = async (announcementId) => {
+    try {
+      const res = await fetch(
+        `/api/notifications/courses/${courseId}/announcements/${announcementId}/read`,
+        { method: "PATCH" },
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      setCourseAnnouncements((prev) =>
+        prev.map((item) =>
+          item.id === announcementId ? { ...item, isRead: true, readAt: data.readAt } : item,
+        ),
+      );
+      setUnreadAnnouncements((prev) => Math.max(0, prev - 1));
+    } catch {
+      toast.error("Could not mark announcement as read.");
+    }
+  };
+  // ΓöÇΓöÇΓöÇ Helper functions ΓöÇΓöÇΓöÇ
+  const startQuiz = async (lessonId = currentLesson?.id) => {
+    if (!lessonId) {
+      setQuizError("No lesson is selected.");
+      return;
+    }
+
+    setIsQuizLoading(true);
+    setQuizError("");
+
+    try {
+      const response = await fetch("/api/quiz/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          courseId: Number(courseId),
+          lessonId: Number(lessonId),
+        }),
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(data?.error?.message || "Unable to generate quiz.");
+      }
+
+      if (!data?.attemptId || !Array.isArray(data.questions) || !data.questions.length) {
+        throw new Error("The quiz service returned an invalid response.");
+      }
+
+      setQuizAttempt(data);
+      setQuizAnswers({});
+      return true;
+    } catch (error) {
+      setQuizError(error.message || "Unable to generate quiz.");
+      return false;
+    } finally {
+      setIsQuizLoading(false);
+    }
+  };
+
+  const submitQuiz = async () => {
+    if (!quizAttempt?.attemptId || !Array.isArray(quizAttempt.questions)) {
+      return;
+    }
+
+    setIsQuizSubmitting(true);
+    setQuizError("");
+
+    try {
+      const answers = quizAttempt.questions.map((_, index) =>
+        Number.isInteger(quizAnswers[index]) ? quizAnswers[index] : null,
+      );
+
+      const response = await fetch(`/api/quiz/${quizAttempt.attemptId}/submit`, {
+        method: "POST",
+        body: JSON.stringify({ answers }),
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(data?.error?.message || "Unable to submit quiz.");
+      }
+
+      navigate(`/learning/${courseId}`, {
+        replace: true,
+        state: { quizResult: data },
+      });
+    } catch (error) {
+      setQuizError(error.message || "Unable to submit quiz.");
+    } finally {
+      setIsQuizSubmitting(false);
+    }
+  };
+
+  const retryQuiz = async () => {
+    const previousResult = location.state?.quizResult;
+    if (!previousResult?.lessonId) return;
+
+    const lessonId = previousResult.lessonId;
+
+    const targetLesson = (learningData?.modules || [])
+      .flatMap((module) => module.lessons || [])
+      .find((lesson) => Number(lesson.id) === Number(lessonId));
+
+    if (targetLesson) {
+      setLearningData((previous) => ({
+        ...previous,
+        currentLesson: targetLesson,
+      }));
+    }
+
+    const started = await startQuiz(lessonId);
+
+    if (started) {
+      navigate(`/learning/${courseId}`, {
+        replace: true,
+        state: { lessonId },
+      });
+    }
+  };
+
+  // ΓöÇΓöÇΓöÇ Helper functions ΓöÇΓöÇΓöÇ
+
   const saveLessonData = async (lessonId, data) => {
     try {
       const token = localStorage.getItem("token");
@@ -578,6 +850,48 @@ export default function Learning() {
       console.error("Error saving lesson data:", error);
     }
   };
+  const handleMarkComplete = async () => {
+    const lessonId = currentLesson?.id;
+    if (!lessonId || isCurrentLessonCompleted || completingLessonRef.current) return;
+
+    completingLessonRef.current = true;
+    setIsCompletingLesson(true);
+    setCompletionError("");
+
+    try {
+      const token = localStorage.getItem("token");
+      const mod = (modules || []).find((m) => m.lessons?.some((l) => l.id === lessonId));
+      const res = await fetch("/api/users/course-progress", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          courseId: parseInt(courseId),
+          currentLesson: {
+            lessonId,
+            moduleTitle: mod?.title || "",
+          },
+          completedLesson: { lessonId },
+        }),
+      });
+
+      if (!res || !res.ok) {
+        throw new Error("Could not mark this lesson as complete. Please try again.");
+      }
+
+      const result = await res.json();
+      if (updateUser && result?.purchasedCourses) {
+        updateUser({ purchasedCourses: result.purchasedCourses });
+      }
+      toast.success("Lesson marked as complete!");
+    } catch (error) {
+      const message = error?.message || "Could not mark this lesson as complete. Please try again.";
+      setCompletionError(message);
+      toast.error(message);
+    } finally {
+      completingLessonRef.current = false;
+      setIsCompletingLesson(false);
+    }
+  };
 
   const completeLesson = async (lessonId) => {
     const courseProgress = user?.purchasedCourses?.find(
@@ -598,6 +912,7 @@ export default function Learning() {
   const handleLessonClick = (lesson) => {
     if (currentLesson?.id === lesson.id) return;
     setIsFlashcardStudyOpen(false);
+    setCompletionError("");
     setGeneratedTextContent(null);
     setAiVideoUrl(null);
     setLearningData((prev) => ({ ...prev, currentLesson: lesson }));
@@ -776,9 +1091,10 @@ export default function Learning() {
     return `${minutes}:${seconds.toString().padStart(2, "0")}`;
   };
 
-  // ── Keyboard shortcuts — AFTER all functions are defined ──
+  // ΓöÇΓöÇ Keyboard shortcuts ΓÇö AFTER all functions are defined ΓöÇΓöÇ
   useEffect(() => {
     function handleKeyDown(event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (
         event.target.isContentEditable ||
         event.target.closest?.("button, a, summary, input, textarea, select")
@@ -861,6 +1177,60 @@ export default function Learning() {
     volume,
   ]);
 
+  const progressHandler = useRef(handleProgress);
+  useEffect(() => {
+    progressHandler.current = handleProgress;
+  });
+
+  // Preserve playback position and state across tab visibility changes
+  useEffect(() => {
+    const lessonId = learningData?.currentLesson?.id;
+    if (!lessonId) return undefined;
+    const storageKey = `ai_mentor_playback_${courseId}_${lessonId}`;
+
+    const handleVisibilityChange = () => {
+      const video = videoRef.current;
+      if (!video) return;
+      if (document.hidden) {
+        try {
+          sessionStorage.setItem(
+            storageKey,
+            JSON.stringify({
+              currentTime: video.currentTime || 0,
+              wasPlaying: !video.paused && !video.ended,
+            }),
+          );
+        } catch {
+          // Ignore storage quota or private browsing errors
+        }
+      } else {
+        try {
+          const raw = sessionStorage.getItem(storageKey);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (
+            typeof saved.currentTime === "number" &&
+            saved.currentTime > 0 &&
+            Math.abs(video.currentTime - saved.currentTime) > 0.5 &&
+            isFinite(video.duration) &&
+            saved.currentTime < video.duration
+          ) {
+            video.currentTime = saved.currentTime;
+            progressHandler.current();
+          }
+          if (saved.wasPlaying && video.paused && !isCelebrityModalOpen && !isFlashcardStudyOpen) {
+            setIsPlaying(true);
+          }
+        } catch {
+          // Ignore malformed session data
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [courseId, learningData?.currentLesson?.id, isCelebrityModalOpen, isFlashcardStudyOpen]);
+
   // One measured workspace width controls both layout and Transcript mode.
   useEffect(() => {
     if (!learningData || !workspaceRef.current) return undefined;
@@ -903,9 +1273,34 @@ export default function Learning() {
     };
   }, [isTranscriptDrawer, currentLesson?.id, aiVideoUrl]);
 
+  // Display submitted quiz results before the normal learning loading state.
+  if (location.state?.quizResult) {
+    return (
+      <>
+        <Helmet>
+          <title>Quiz Results | UptoSkills</title>
+        </Helmet>
+        <QuizResultsView
+          result={location.state.quizResult}
+          courseId={courseId}
+          navigate={navigate}
+          onRetry={retryQuiz}
+          retryLoading={isQuizLoading}
+        />
+      </>
+    );
+  }
+
   // Loading state
   if (!learningData) {
-    return <LoadingSpinner label={t("learning.loading")} />;
+    return (
+      <>
+        <Helmet>
+          <title>Learning | UptoSkills</title>
+        </Helmet>
+        <LoadingSpinner label={t("learning.loading")} />
+      </>
+    );
   }
 
   // The transcript is still loading while the video is generating, or while the saved script is
@@ -928,143 +1323,294 @@ export default function Learning() {
     allLessons.length,
   );
   const coursePercent = allLessons.length ? (completedCount / allLessons.length) * 100 : 0;
+  const isCourseCompleted = isEligibleForCompletedFeedback({
+    user,
+    courseId,
+    totalLessons: allLessons.length,
+  });
   return (
-    <div className="lw-page">
-      <div className="lw-inner" ref={workspaceRef}>
-        <nav className="lw-breadcrumb" aria-label={t("learning.workspace.breadcrumb")}>
-          <button type="button" aria-label={t("nav.dashboard")} onClick={() => navigate("/")}>
-            <Home aria-hidden="true" />
-          </button>
-          <ChevronRight aria-hidden="true" />
-          <button type="button" onClick={() => navigate("/courses")}>
-            {t("learning.my_course")}
-          </button>
-          <ChevronRight aria-hidden="true" />
-          <span>{currentModule?.title}</span>
-        </nav>
-        <header className="lw-heading">
-          <span className="lw-eyebrow">
-            {t("learning.workspace.lesson")} {Math.max(0, currentLessonIndex + 1)} /{" "}
-            {allLessons.length}
-          </span>
-          <h1>{currentLesson?.title}</h1>
-        </header>
-        <LearningToolbar
-          modules={modules}
-          currentLesson={currentLesson}
-          title={currentLesson?.title}
-          moduleTitle={currentModule?.title}
-          onLessonSelect={handleLessonClick}
-          progress={coursePercent}
-          completed={completedCount}
-          total={allLessons.length}
-          selectedVoice={selectedCelebrity}
-          onVoiceOpen={() => setIsCelebrityModalOpen(true)}
-          transcriptOpen={isTranscriptOpen}
-          onTranscriptToggle={() => setIsTranscriptOpen((open) => !open)}
-          transcriptRef={transcriptToggleRef}
-          transcriptId={TRANSCRIPT_PANEL_ID}
-        />
-        <div className="lw-workspace" data-inspector={isTranscriptOpen && !isTranscriptDrawer}>
-          <div className="lw-media-column">
-            <div className="lw-video-card" ref={videoCardRef}>
-              <VideoPlayer
-                title={currentLesson?.title}
-                moduleTitle={currentModule?.title}
-                aiVideoUrl={aiVideoUrl}
-                selectedCelebrity={selectedCelebrity}
-                activeCaption={activeCaption}
-                playerContainerRef={playerContainerRef}
-                videoRef={videoRef}
-                handleProgress={handleProgress}
-                isAIVideoLoading={isAIVideoLoading}
-                isPlaying={isPlaying}
-                volume={volume}
-                isMuted={isMuted}
-                progress={progress}
-                isFullscreen={isFullscreen}
-                duration={duration}
-                currentTime={currentTime}
-                togglePlay={togglePlay}
-                handleVolumeChange={handleVolumeChange}
-                toggleMute={toggleMute}
-                toggleFullscreen={toggleFullscreen}
-                formatTime={formatTime}
-                onCancelGeneration={cancelGeneration}
-                onPlaybackChange={setIsPlaying}
-                generationError={aiGenerationError}
-                onRetryGeneration={handleRetryGeneration}
-                playbackBlocked={isCelebrityModalOpen || isFlashcardStudyOpen}
-              />
-            </div>
-
-            <LessonActions
-              index={currentLessonIndex}
-              total={allLessons.length}
-              onPrevious={handlePrevious}
-              onNext={handleNext}
-              navigating={isNavigating}
-              showFlashcards={isCurrentLessonCompleted}
-              flashcardsDisabled={!generatedTextContent?.trim() || isAIVideoLoading}
-              onFlashcards={() => setIsFlashcardStudyOpen(true)}
-            />
-            <details className="lw-shortcuts">
-              <summary>{t("learning.workspace.shortcuts")}</summary>
-              <div>
-                {[
-                  ["Space / K", t("learning.workspace.play_pause")],
-                  ["N", t("learning.next")],
-                  ["P", t("learning.previous")],
-                  ["M", t("learning.workspace.mute")],
-                  ["F", t("learning.workspace.fullscreen")],
-                ].map(([key, label]) => (
-                  <span key={key}>
-                    <kbd>{key}</kbd>
-                    {label}
-                  </span>
-                ))}
-              </div>
-            </details>
-          </div>
-          <AITranscript
-            id={TRANSCRIPT_PANEL_ID}
-            isDrawer={isTranscriptDrawer}
-            isOpen={isTranscriptOpen}
-            isLoading={isTranscriptLoading}
-            error={transcriptError}
-            onClose={closeTranscript}
-            captions={captions}
-            currentTime={currentTime}
-            activeCaptionRef={activeCaptionRef}
-            containerRef={transcriptContainerRef}
-            onTranscriptClick={handleTranscriptClick}
-            formatTime={formatTime}
+    <>
+      <Helmet>
+        <title>
+          {currentLesson?.title ? `${currentLesson.title} | UptoSkills` : "Learning | UptoSkills"}
+        </title>
+      </Helmet>
+      <div className="lw-page">
+        <div className="lw-inner" ref={workspaceRef}>
+          <nav className="lw-breadcrumb" aria-label={t("learning.workspace.breadcrumb")}>
+            <button type="button" aria-label={t("nav.dashboard")} onClick={() => navigate("/")}>
+              <Home aria-hidden="true" />
+            </button>
+            <ChevronRight aria-hidden="true" />
+            <button type="button" onClick={() => navigate("/courses")}>
+              {t("learning.my_course")}
+            </button>
+            <ChevronRight aria-hidden="true" />
+            <span>{currentModule?.title}</span>
+          </nav>
+          <header className="lw-heading">
+            <span className="lw-eyebrow">
+              {t("learning.workspace.lesson")} {Math.max(0, currentLessonIndex + 1)} /{" "}
+              {allLessons.length}
+            </span>
+            <h1>{currentLesson?.title}</h1>
+          </header>
+          <LearningToolbar
+            modules={modules}
+            currentLesson={currentLesson}
+            title={currentLesson?.title}
+            moduleTitle={currentModule?.title}
+            onLessonSelect={handleLessonClick}
+            progress={coursePercent}
+            completed={completedCount}
+            total={allLessons.length}
+            selectedVoice={selectedCelebrity}
+            onVoiceOpen={() => setIsCelebrityModalOpen(true)}
+            transcriptOpen={isTranscriptOpen}
+            onTranscriptToggle={() => setIsTranscriptOpen((open) => !open)}
+            transcriptRef={transcriptToggleRef}
+            transcriptId={TRANSCRIPT_PANEL_ID}
           />
+          <div className="lw-workspace" data-inspector={isTranscriptOpen && !isTranscriptDrawer}>
+            <div className="lw-media-column">
+              <div className="lw-video-card" ref={videoCardRef}>
+                <VideoPlayer
+                  title={currentLesson?.title}
+                  moduleTitle={currentModule?.title}
+                  aiVideoUrl={aiVideoUrl}
+                  selectedCelebrity={selectedCelebrity}
+                  activeCaption={activeCaption}
+                  playerContainerRef={playerContainerRef}
+                  videoRef={videoRef}
+                  handleProgress={handleProgress}
+                  isAIVideoLoading={isAIVideoLoading}
+                  generationStage={generationStage}
+                  isPlaying={isPlaying}
+                  volume={volume}
+                  isMuted={isMuted}
+                  progress={progress}
+                  isFullscreen={isFullscreen}
+                  duration={duration}
+                  currentTime={currentTime}
+                  togglePlay={togglePlay}
+                  handleVolumeChange={handleVolumeChange}
+                  toggleMute={toggleMute}
+                  toggleFullscreen={toggleFullscreen}
+                  formatTime={formatTime}
+                  onCancelGeneration={cancelGeneration}
+                  onPlaybackChange={setIsPlaying}
+                  generationError={aiGenerationError}
+                  onRetryGeneration={handleRetryGeneration}
+                  playbackBlocked={isCelebrityModalOpen || isFlashcardStudyOpen}
+                />
+              </div>
+
+              <LessonActions
+                index={currentLessonIndex}
+                total={allLessons.length}
+                onPrevious={handlePrevious}
+                onNext={handleNext}
+                navigating={isNavigating}
+                showFlashcards={isCurrentLessonCompleted}
+                flashcardsDisabled={!generatedTextContent?.trim() || isAIVideoLoading}
+                onFlashcards={() => setIsFlashcardStudyOpen(true)}
+                isCompleted={Boolean(isCurrentLessonCompleted)}
+                isCompleting={isCompletingLesson}
+                completionError={completionError}
+                onMarkComplete={handleMarkComplete}
+                nextLessonTitle={
+                  currentLessonIndex >= 0 && currentLessonIndex < allLessons.length - 1
+                    ? allLessons[currentLessonIndex + 1]?.title || ""
+                    : ""
+                }
+                onBackToCourses={() => navigate("/courses")}
+              />
+              {isCourseCompleted && (
+                <CompletedCourseFeedback
+                  courseId={courseId}
+                  courseTitle={learningData?.course?.title}
+                  eligible={isCourseCompleted}
+                />
+              )}
+              <section
+                className="mt-6 space-y-4 rounded-xl border p-4 sm:p-6"
+                aria-labelledby="lesson-quiz-heading"
+              >
+                <h2 id="lesson-quiz-heading" className="text-lg font-semibold">
+                  Lesson Quiz
+                </h2>
+
+                {!quizAttempt && (
+                  <button
+                    type="button"
+                    onClick={() => startQuiz()}
+                    disabled={isQuizLoading || !currentLesson?.id}
+                    className="rounded-lg border px-4 py-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isQuizLoading ? "Generating Quiz..." : "Take Quiz"}
+                  </button>
+                )}
+
+                {quizError && (
+                  <p role="alert" className="text-sm text-red-600">
+                    {quizError}
+                  </p>
+                )}
+
+                {quizAttempt && (
+                  <div className="space-y-5">
+                    {quizAttempt.questions.map((question, questionIndex) => (
+                      <fieldset
+                        key={`${quizAttempt.attemptId}-${questionIndex}`}
+                        className="min-w-0 space-y-3 rounded-lg border p-4"
+                      >
+                        <legend className="max-w-full break-words px-2 font-medium">
+                          {questionIndex + 1}. {question.question}
+                        </legend>
+
+                        {question.options.map((option, optionIndex) => (
+                          <label
+                            key={optionIndex}
+                            className="flex min-w-0 cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-gray-50"
+                          >
+                            <input
+                              type="radio"
+                              name={`quiz-${quizAttempt.attemptId}-${questionIndex}`}
+                              value={optionIndex}
+                              checked={quizAnswers[questionIndex] === optionIndex}
+                              onChange={() =>
+                                setQuizAnswers((previous) => ({
+                                  ...previous,
+                                  [questionIndex]: optionIndex,
+                                }))
+                              }
+                              disabled={isQuizSubmitting}
+                              className="mt-1"
+                            />
+                            <span className="break-words">{option}</span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={submitQuiz}
+                      disabled={isQuizSubmitting}
+                      className="rounded-lg border px-4 py-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isQuizSubmitting ? "Submitting..." : "Submit Quiz"}
+                    </button>
+                  </div>
+                )}
+              </section>
+              {courseAnnouncements.length > 0 && (
+                <section
+                  className="mt-4 space-y-3 rounded-xl border p-4 sm:p-5"
+                  aria-labelledby="learning-announcements-heading"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 id="learning-announcements-heading" className="text-base font-semibold">
+                      Course Announcements
+                    </h2>
+                    {unreadAnnouncements > 0 && (
+                      <span className="rounded-full bg-teal-500/15 px-2.5 py-0.5 text-xs font-semibold text-teal-500">
+                        {unreadAnnouncements} unread
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    {courseAnnouncements.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`flex flex-wrap items-start justify-between gap-2 rounded-lg border p-3 ${
+                          !item.isRead ? "border-teal-500/50 bg-teal-500/5" : "border-border"
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium">{item.title}</span>
+                            {!item.isRead && (
+                              <span className="rounded-full bg-teal-500/20 px-2 py-0.5 text-[10px] font-semibold text-teal-500">
+                                Unread
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs opacity-80">{item.message}</p>
+                        </div>
+                        {!item.isRead && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkAnnouncementRead(item.id)}
+                            className="rounded-md border border-teal-500/40 px-2.5 py-1 text-xs font-medium text-teal-500 hover:bg-teal-500/10"
+                          >
+                            Mark as read
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <details className="lw-shortcuts">
+                <summary>{t("learning.workspace.shortcuts")}</summary>
+                <div>
+                  {[
+                    ["Space / K", t("learning.workspace.play_pause")],
+                    ["N", t("learning.next")],
+                    ["P", t("learning.previous")],
+                    ["M", t("learning.workspace.mute")],
+                    ["F", t("learning.workspace.fullscreen")],
+                  ].map(([key, label]) => (
+                    <span key={key}>
+                      <kbd>{key}</kbd>
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              </details>
+            </div>
+            <AITranscript
+              id={TRANSCRIPT_PANEL_ID}
+              isDrawer={isTranscriptDrawer}
+              isOpen={isTranscriptOpen}
+              isLoading={isTranscriptLoading}
+              error={transcriptError}
+              onClose={closeTranscript}
+              captions={captions}
+              currentTime={currentTime}
+              activeCaptionRef={activeCaptionRef}
+              containerRef={transcriptContainerRef}
+              onTranscriptClick={handleTranscriptClick}
+              formatTime={formatTime}
+            />
+          </div>
         </div>
-      </div>
-      {isCelebrityModalOpen && (
-        <VoiceoverDialog
-          voices={celebrities}
-          selected={selectedCelebrity}
-          onApply={(voice) => {
-            if (!celebrities.includes(voice)) return;
-            playRequestedRef.current = true;
-            if (voice === selectedCelebrity) {
-              if (aiVideoUrl && !isAIVideoLoading) setIsPlaying(true);
-              else if (!isAIVideoLoading) handleRetryGeneration();
-            } else setSelectedCelebrity(voice);
-          }}
-          onClose={() => setIsCelebrityModalOpen(false)}
+        {isCelebrityModalOpen && (
+          <VoiceoverDialog
+            voices={celebrities}
+            selected={selectedCelebrity}
+            onApply={(voice) => {
+              if (!celebrities.includes(voice)) return;
+              playRequestedRef.current = true;
+              if (voice === selectedCelebrity) {
+                if (aiVideoUrl && !isAIVideoLoading) setIsPlaying(true);
+                else if (!isAIVideoLoading) handleRetryGeneration();
+              } else setSelectedCelebrity(voice);
+            }}
+            onClose={() => setIsCelebrityModalOpen(false)}
+          />
+        )}
+        <FlashcardStudy
+          open={isFlashcardStudyOpen}
+          onClose={() => setIsFlashcardStudyOpen(false)}
+          courseId={courseId}
+          lessonId={currentLesson?.id}
+          lessonTitle={currentLesson?.title}
+          transcript={generatedTextContent}
         />
-      )}
-      <FlashcardStudy
-        open={isFlashcardStudyOpen}
-        onClose={() => setIsFlashcardStudyOpen(false)}
-        courseId={courseId}
-        lessonId={currentLesson?.id}
-        lessonTitle={currentLesson?.title}
-        transcript={generatedTextContent}
-      />
-    </div>
+      </div>
+    </>
   );
 }

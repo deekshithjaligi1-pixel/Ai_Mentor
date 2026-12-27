@@ -1,5 +1,7 @@
 import { apiFetch as fetch } from "../lib/api";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { Helmet } from "react-helmet-async";
+import { useAuth } from "../context/AuthContext";
 import { Flag, Mail, Phone, FileText, Award, CheckCircle2, AlertCircle } from "lucide-react";
 import API_BASE_URL from "../lib/api";
 import FloatingAssistant from "../components/common/FloatingAssistant";
@@ -7,6 +9,27 @@ import LoadingSpinner from "../components/common/LoadingSpinner";
 import { getErrorMessage } from "../lib/errorHandling.js";
 
 const ReportPage = () => {
+  const { user } = useAuth();
+  const draftKey = user?.id ? `report-draft-${user.id}` : null;
+  return (
+    <>
+      <Helmet>
+        <title>Report an Issue | UptoSkills</title>
+      </Helmet>
+      <ReportForm key={draftKey ?? "anonymous"} draftKey={draftKey} />
+    </>
+  );
+};
+
+const removeDraft = (key) => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage can be blocked in private browsing.
+  }
+};
+
+const ReportForm = ({ draftKey }) => {
   const [form, setForm] = useState({
     email: "",
     phone: "",
@@ -15,32 +38,77 @@ const ReportPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [draftText, setDraftText] = useState(() => {
+    if (!draftKey) return "";
+    try {
+      const saved = JSON.parse(localStorage.getItem(draftKey));
+      return typeof saved?.description === "string" && saved.description.trim()
+        ? saved.description
+        : "";
+    } catch {
+      return "";
+    }
+  });
+  const showDraftPrompt = Boolean(draftText);
+
+  useEffect(() => {
+    if (!draftKey || showDraftPrompt) return;
+    if (!form.description.trim()) {
+      removeDraft(draftKey);
+      return;
+    }
+    try {
+      localStorage.setItem(draftKey, JSON.stringify({ description: form.description }));
+    } catch {
+      // The form must stay usable when the browser disallows storage.
+    }
+  }, [draftKey, form.description, showDraftPrompt]);
 
   const handleChange = (e) => {
-    setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+    const { name, value } = e.target;
+    setForm((prev) => ({ ...prev, [name]: value }));
+    setFieldErrors((prev) => ({ ...prev, [name]: undefined }));
     setError("");
   };
 
   const validate = () => {
-    if (!form.email.trim()) return "Email is required.";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
-      return "Please enter a valid email address.";
-    if (!form.phone.trim()) return "Phone number is required.";
-    if (
+    const errors = {};
+    if (!form.email.trim()) errors.email = "Email is required.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
+      errors.email = "Please enter a valid email address.";
+    if (!form.phone.trim()) errors.phone = "Phone number is required.";
+    else if (
       !/^\+?[0-9\s\-()]{7,15}$/.test(form.phone.trim()) ||
       (form.phone.trim().match(/\d/g) || []).length < 10
     )
-      return "Please enter a valid phone number (min. 10 digits).";
-    if (!form.description.trim()) return "Please describe your complaint.";
-    if (form.description.trim().length < 20) return "Description must be at least 20 characters.";
-    return null;
+      errors.phone = "Please enter a valid phone number (min. 10 digits).";
+    if (!form.description.trim()) errors.description = "Please describe your complaint.";
+    else if (form.description.trim().length < 20)
+      errors.description = "Description must be at least 20 characters.";
+    return errors;
+  };
+  const handleRecoverDraft = () => {
+    setForm((prev) => ({
+      ...prev,
+      description: draftText,
+    }));
+    setDraftText("");
+  };
+
+  const handleDiscardDraft = () => {
+    if (draftKey) {
+      removeDraft(draftKey);
+    }
+    setDraftText("");
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const validationError = validate();
-    if (validationError) {
-      setError(validationError);
+    if (showDraftPrompt) return;
+    const errors = validate();
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) {
       return;
     }
 
@@ -77,6 +145,10 @@ const ReportPage = () => {
       }
 
       setSuccess(true);
+      if (draftKey) {
+        removeDraft(draftKey);
+      }
+      setDraftText("");
       setForm({ email: "", phone: "", description: "" });
     } catch (err) {
       setError(getErrorMessage(err, "Failed to submit report. Please try again."));
@@ -144,16 +216,50 @@ const ReportPage = () => {
 
         {/* Form Card */}
         <div className="bg-card border border-border rounded-3xl p-8 shadow-sm">
-          <form onSubmit={handleSubmit} className="space-y-6">
+          {showDraftPrompt && (
+            <div className="mb-6 p-5 rounded-xl border border-teal-500/30 bg-teal-500/5">
+              <h3 className="font-bold text-main mb-2">Unsaved Draft Found</h3>
+              <p className="text-sm text-muted mb-4">
+                We found your previous report description. Would you like to recover it?
+              </p>
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={handleRecoverDraft}
+                  className="px-4 py-2 rounded-lg bg-teal-500 text-white"
+                >
+                  Recover Draft
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDiscardDraft}
+                  className="px-4 py-2 rounded-lg border border-border"
+                >
+                  Discard Draft
+                </button>
+              </div>
+            </div>
+          )}
+          <form noValidate onSubmit={handleSubmit} className="space-y-6">
             {/* Email */}
             <div>
-              <label className="block text-[11px] font-black uppercase tracking-widest text-muted mb-2">
+              <label
+                htmlFor="report-email"
+                className="block text-[11px] font-black uppercase tracking-widest text-muted mb-2"
+              >
                 Email Address <span className="text-red-500">*</span>
               </label>
               <div className="relative">
                 <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
                 <input
                   type="email"
+                  id="report-email"
+                  required
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? "report-email-error" : undefined}
+                  autoComplete="email"
                   name="email"
                   value={form.email}
                   onChange={handleChange}
@@ -161,17 +267,30 @@ const ReportPage = () => {
                   className="w-full bg-canvas-alt border border-border rounded-2xl pl-11 pr-4 py-4 text-sm text-main placeholder:text-muted/50 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition-all"
                 />
               </div>
+              {fieldErrors.email && (
+                <p id="report-email-error" role="alert" className="mt-1 text-xs text-red-500">
+                  {fieldErrors.email}
+                </p>
+              )}
             </div>
 
             {/* Phone */}
             <div>
-              <label className="block text-[11px] font-black uppercase tracking-widest text-muted mb-2">
+              <label
+                htmlFor="report-phone"
+                className="block text-[11px] font-black uppercase tracking-widest text-muted mb-2"
+              >
                 Phone Number <span className="text-red-500">*</span>
               </label>
               <div className="relative">
                 <Phone className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
                 <input
                   type="tel"
+                  id="report-phone"
+                  required
+                  aria-invalid={Boolean(fieldErrors.phone)}
+                  aria-describedby={fieldErrors.phone ? "report-phone-error" : undefined}
+                  autoComplete="tel"
                   name="phone"
                   value={form.phone}
                   onChange={handleChange}
@@ -179,17 +298,32 @@ const ReportPage = () => {
                   className="w-full bg-canvas-alt border border-border rounded-2xl pl-11 pr-4 py-4 text-sm text-main placeholder:text-muted/50 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition-all"
                 />
               </div>
+              {fieldErrors.phone && (
+                <p id="report-phone-error" role="alert" className="mt-1 text-xs text-red-500">
+                  {fieldErrors.phone}
+                </p>
+              )}
             </div>
 
             {/* Description */}
             <div>
-              <label className="block text-[11px] font-black uppercase tracking-widest text-muted mb-2">
+              <label
+                htmlFor="report-description"
+                className="block text-[11px] font-black uppercase tracking-widest text-muted mb-2"
+              >
                 Report <span className="text-red-500">*</span>
               </label>
               <div className="relative">
                 <FileText className="absolute left-4 top-4 w-4 h-4 text-muted pointer-events-none" />
                 <textarea
+                  disabled={showDraftPrompt}
                   name="description"
+                  id="report-description"
+                  required
+                  aria-invalid={Boolean(fieldErrors.description)}
+                  aria-describedby={
+                    fieldErrors.description ? "report-description-error" : undefined
+                  }
                   value={form.description}
                   onChange={handleChange}
                   rows={6}
@@ -197,6 +331,11 @@ const ReportPage = () => {
                   className="w-full bg-canvas-alt border border-border rounded-2xl pl-11 pr-4 py-4 text-sm text-main placeholder:text-muted/50 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition-all resize-none"
                 />
               </div>
+              {fieldErrors.description && (
+                <p id="report-description-error" role="alert" className="mt-1 text-xs text-red-500">
+                  {fieldErrors.description}
+                </p>
+              )}
               <p className="text-[10px] text-muted mt-1.5 ml-1">
                 Minimum 20 characters. Be as specific as possible.
               </p>
@@ -204,7 +343,10 @@ const ReportPage = () => {
 
             {/* Error */}
             {error && (
-              <div className="flex items-center gap-3 px-4 py-3 bg-red-500/10 border border-red-500/20 rounded-2xl">
+              <div
+                role="alert"
+                className="flex items-center gap-3 px-4 py-3 bg-red-500/10 border border-red-500/20 rounded-2xl"
+              >
                 <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
                 <p className="text-xs text-red-400 font-semibold">{error}</p>
               </div>
@@ -213,7 +355,7 @@ const ReportPage = () => {
             {/* Submit */}
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || showDraftPrompt}
               className="w-full py-4 bg-teal-500 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-teal-600 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg shadow-teal-500/20 flex items-center justify-center gap-2"
             >
               {submitting ? (

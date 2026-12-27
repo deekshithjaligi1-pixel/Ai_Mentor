@@ -1,10 +1,30 @@
 // LoginPage.jsx
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { Eye, EyeOff, Shield, Lock, Mail } from "lucide-react";
 
 const LoginPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const requestedPath = location.state?.from;
+  const sessionExpired = location.state?.sessionExpired;
+
+  const safeReturnPath = (() => {
+    try {
+      const target = new URL(
+        typeof requestedPath === "string" ? requestedPath : "/dashboard",
+        window.location.origin,
+      );
+
+      if (target.origin !== window.location.origin || target.pathname === "/login") {
+        return "/dashboard";
+      }
+      return target.pathname;
+    } catch {
+      return "/dashboard";
+    }
+  })();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -33,7 +53,7 @@ const LoginPage = () => {
 
       localStorage.setItem("token", data.token);
       localStorage.setItem("user", JSON.stringify(data));
-      navigate("/dashboard", { replace: true });
+      navigate(safeReturnPath, { replace: true });
     } catch (err) {
       setError(err.message || "Unable to login");
     } finally {
@@ -59,7 +79,7 @@ const LoginPage = () => {
             <span className="text-white">Platform</span>
           </h2>
 
-          <div className="bg-red-500/20 border-l-4 border-red-500 p-3 lg:p-4 mb-4 lg:mb-6 rounded">
+          <div className="bg-red-500/20 border-l-4 border-red-500 p-3 lg:p-4 mb-4 lg:mb-6 rounded-control">
             <p className="text-red-200 font-semibold flex items-center gap-2 text-xs lg:text-sm">
               <Shield className="w-4 h-4 lg:w-5 lg:h-5" />
               Admin Access Only
@@ -97,7 +117,7 @@ const LoginPage = () => {
         {/* Right Side - Login Form */}
         <div className="w-full lg:w-1/2 flex items-center justify-center p-2 lg:p-4">
           <div className="w-full max-w-sm">
-            <div className="bg-slate-800/50 backdrop-blur-lg rounded-2xl shadow-2xl p-5 lg:p-6 lg:p-8 border border-slate-700">
+            <div className="bg-slate-800/50 backdrop-blur-lg rounded-card shadow-lg p-6 lg:p-8 border border-slate-700">
               {/* Header */}
               <div className="text-center mb-5 lg:mb-6">
                 <div className="inline-flex items-center justify-center w-12 h-12 lg:w-14 lg:h-14 bg-gradient-to-br from-orange-500 to-red-600 rounded-full mb-3 mx-auto">
@@ -108,10 +128,16 @@ const LoginPage = () => {
                 </h3>
                 <p className="text-slate-400 text-xs lg:text-sm">Access your admin dashboard</p>
               </div>
-
+              {sessionExpired && (
+                <div className="mb-4 p-3 bg-yellow-500/20 border border-yellow-500 rounded-control">
+                  <p className="text-yellow-200 text-xs font-medium">
+                    Your session has expired. Please log in again.
+                  </p>
+                </div>
+              )}
               {/* Error Message */}
               {error && (
-                <div className="mb-4 p-3 bg-red-500/20 border border-red-500 rounded-lg">
+                <div className="mb-4 p-3 bg-red-500/20 border border-red-500 rounded-control">
                   <p className="text-red-200 text-xs font-medium">{error}</p>
                 </div>
               )}
@@ -131,7 +157,7 @@ const LoginPage = () => {
                       placeholder="admin@uptoskills.com"
                       required
                       disabled={loading}
-                      className="w-full bg-slate-900/50 border border-slate-600 rounded-lg py-2.5 lg:py-3 pl-10 lg:pl-11 pr-3 lg:pr-4 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition text-sm disabled:opacity-60"
+                      className="w-full bg-slate-900/50 border border-slate-600 rounded-control py-2.5 lg:py-3 pl-10 lg:pl-11 pr-3 lg:pr-4 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition text-sm disabled:opacity-60"
                     />
                   </div>
                 </div>
@@ -149,7 +175,7 @@ const LoginPage = () => {
                       placeholder="••••••••"
                       required
                       disabled={loading}
-                      className="w-full bg-slate-900/50 border border-slate-600 rounded-lg py-2.5 lg:py-3 pl-10 lg:pl-11 pr-10 lg:pr-12 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition text-sm disabled:opacity-60"
+                      className="w-full bg-slate-900/50 border border-slate-600 rounded-control py-2.5 lg:py-3 pl-10 lg:pl-11 pr-10 lg:pr-12 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent transition text-sm disabled:opacity-60"
                     />
                     <button
                       type="button"
@@ -169,7 +195,7 @@ const LoginPage = () => {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full bg-gradient-to-r from-blue-500 to-cyan-400 text-white font-semibold py-2.5 lg:py-3 rounded-lg hover:from-blue-600 hover:to-cyan-500 transition duration-300 shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 text-sm disabled:opacity-60 disabled:cursor-not-allowed disabled:transform-none"
+                  className="w-full bg-gradient-to-r from-blue-500 to-cyan-400 text-white font-semibold py-2.5 lg:py-3 rounded-control hover:from-blue-600 hover:to-cyan-500 transition duration-200 shadow-sm text-sm disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {loading ? "Signing in..." : "LOG IN"}
                 </button>

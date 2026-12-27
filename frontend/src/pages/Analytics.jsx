@@ -26,6 +26,7 @@ import {
 import { apiFetch as fetch } from "../lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Helmet } from "react-helmet-async";
 import { useAuth } from "../context/AuthContext";
 import { useTranslation } from "react-i18next";
 import FloatingAssistant from "../components/common/FloatingAssistant";
@@ -35,6 +36,9 @@ import AchievementsCard from "../components/dashboard/AchievementsCard";
 import StatCard from "../components/StatCard";
 import CompletionBreakdownCard from "../components/CompletionBreakdownCard";
 import DateRangeSelector from "../components/DateRangeSelector";
+import ExportReportButton from "../components/ExportReportButton";
+import WeeklyStudyTimeCard from "../components/dashboard/WeeklyStudyTimeCard";
+import CourseProgressCard from "../components/CourseProgressCard";
 const Analytics = () => {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
@@ -373,14 +377,11 @@ const Analytics = () => {
     return d >= rangeStart && d <= rangeEnd;
   });
 
-  // Tests and legacy data can contain sessions outside the user's current
-  // rolling range. Keep the total useful in that case instead of showing 0.
-  const sessionsInRange = sessionsInActiveRange.length > 0 ? sessionsInActiveRange : studySessions;
-
-  const totalStudyTime = sessionsInRange.reduce(
+  const totalStudyTime = sessionsInActiveRange.reduce(
     (acc, session) => acc + (session.hours || session.duration || 0),
     0,
   );
+  const formattedTotalStudyTime = totalStudyTime === 0 ? "0" : totalStudyTime.toFixed(1);
 
   const prevEnd = new Date(rangeStart);
   prevEnd.setDate(prevEnd.getDate() - 1);
@@ -395,32 +396,8 @@ const Analytics = () => {
     })
     .reduce((acc, session) => acc + (session.hours || session.duration || 0), 0);
 
-  let studyTimeChangeHours;
-
-  if (sessionsInActiveRange.length === 0 && studySessions.length > 0) {
-    // When all data falls outside the current rolling range, compare the
-    // latest session date with the immediately preceding session date.
-    const sessionsByDate = new Map();
-    studySessions.forEach((session) => {
-      const date = startOfDay(new Date(session.date));
-      if (Number.isNaN(date.getTime())) return;
-      const key = date.getTime();
-      sessionsByDate.set(
-        key,
-        (sessionsByDate.get(key) || 0) + (session.hours || session.duration || 0),
-      );
-    });
-
-    const datedTotals = [...sessionsByDate.entries()].sort(([a], [b]) => b - a);
-    if (datedTotals.length >= 2) {
-      studyTimeChangeHours = Math.round((datedTotals[0][1] - datedTotals[1][1]) * 10) / 10;
-    } else {
-      studyTimeChangeHours = null;
-    }
-  } else {
-    studyTimeChangeHours =
-      prevTotalStudyTime > 0 ? Math.round((totalStudyTime - prevTotalStudyTime) * 10) / 10 : null;
-  }
+  const studyTimeChangeHours =
+    prevTotalStudyTime > 0 ? Math.round((totalStudyTime - prevTotalStudyTime) * 10) / 10 : null;
 
   const averageProgress =
     myCourses.length > 0
@@ -430,295 +407,332 @@ const Analytics = () => {
       : 0;
 
   if (pageLoading) {
-    return <LoadingSpinner label={t("analytics.loading")} />;
+    return (
+      <>
+        <Helmet>
+          <title>Analytics | UptoSkills</title>
+        </Helmet>
+        <LoadingSpinner label={t("analytics.loading")} />
+      </>
+    );
   }
   if (loadError) {
     return (
-      <ErrorState
-        title={t("analytics.error")}
-        message="Please check your connection and try again."
-        onRetry={loadData}
-        retryLabel={t("common.retry", { defaultValue: "Try again" })}
-      />
+      <>
+        <Helmet>
+          <title>Analytics | UptoSkills</title>
+        </Helmet>
+        <ErrorState
+          title={t("analytics.error")}
+          message="Please check your connection and try again."
+          onRetry={loadData}
+          retryLabel={t("common.retry", { defaultValue: "Try again" })}
+        />
+      </>
     );
   }
 
   return (
     <>
+      <Helmet>
+        <title>Analytics | UptoSkills</title>
+      </Helmet>
+
       <main className="p-4 md:p-6 lg:p-8">
-        {/* Welcome Section */}
-        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-3xl font-bold text-[#2D3436] dark:text-white">
-              {t("analytics.welcome_back_user", { name: user?.name || "Learner" })}
-            </h1>
-            <p className="text-[#2D3436]/70 dark:text-gray-400 mt-2 text-lg">
-              {t("analytics.analytics_subtitle")}
+        <section className="analytics-print-area">
+          <div className="analytics-print-header">
+            <h1>{t("analytics.report_title")}</h1>
+            <p>
+              {t("analytics.report_student")}: {user?.name || "Learner"}
+            </p>
+            <p>
+              {t("analytics.report_date_range")}: {rangeLabel} ({rangeDatesLabel})
+            </p>
+            <p>
+              {t("analytics.report_created")}: {new Date().toLocaleDateString(i18n.language)}
             </p>
           </div>
-          <DateRangeSelector
-            preset={rangePreset}
-            label={rangeDatesLabel}
-            onSelectPreset={(key) => {
-              setRangePreset(key);
-              setCustomRange(null);
-            }}
-            onApplyCustom={(range) => {
-              setCustomRange(range);
-              setRangePreset("custom");
-            }}
-          />
-        </div>
 
-        {/* METRICS CARDS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          {/* 1. Enrolled Courses (Links to /courses) */}
-          <StatCard
-            icon={BookOpen}
-            iconBgColor="bg-blue-50 dark:bg-blue-950/40"
-            iconColor="text-blue-500 dark:text-blue-400"
-            label={t("analytics.enrolled_courses")}
-            value={totalCourses}
-            unit={t("analytics.units.course", { count: totalCourses })}
-            to="/courses"
-            change={null}
-          />
-
-          {/* 2. Attendance Rate (No link, unit is %) */}
-          <StatCard
-            icon={Users}
-            iconBgColor="bg-emerald-50 dark:bg-emerald-950/40"
-            iconColor="text-emerald-500 dark:text-emerald-400"
-            label={t("analytics.attendance_rate")}
-            value={`${attendance}%`}
-            to={null}
-            change={null}
-          />
-
-          {/* 3. Current Streak (No link) */}
-          <StatCard
-            icon={Flame}
-            iconBgColor="bg-orange-50 dark:bg-orange-950/40"
-            iconColor="text-orange-500 dark:text-orange-400"
-            label={t("analytics.current_streak_label")}
-            value={streak}
-            unit={t("analytics.units.day", { count: streak })}
-            to={null}
-            change={null}
-          />
-
-          {/* 4. Certificates (Links to /certificates) */}
-          <StatCard
-            icon={Award}
-            iconBgColor="bg-purple-50 dark:bg-purple-950/40"
-            iconColor="text-purple-500 dark:text-purple-400"
-            label={t("analytics.certificates")}
-            value={certificates}
-            unit={t("analytics.units.certificate", { count: certificates })}
-            to="/certificates"
-            change={null}
-          />
-        </div>
-
-        {/* Quick Stats Row */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
-            <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
-              {t("analytics.average_progress")}
-            </div>
-            <div className="text-xl font-bold text-[#00bea3]">{averageProgress}%</div>
-            <div className="w-full bg-[#F5F5F5] dark:bg-gray-700 rounded-full h-1.5 mt-2">
-              <div
-                className="bg-gradient-to-r from-[#00bea3] to-[#ff6d34] h-1.5 rounded-full transition-all duration-500"
-                style={{ width: `${averageProgress}%` }}
-              ></div>
-            </div>
-          </div>
-          <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
-            <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
-              {t("analytics.completed_lessons_count")}
-            </div>
-            <div className="text-xl font-bold text-[#28A745]">
-              {myCourses.reduce((acc, c) => acc + c.completedLessons, 0)}
-            </div>
-            <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">
-              {t("analytics.across_all_courses")}
-            </div>
-          </div>
-          <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
-            <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
-              {t("analytics.total_study_time_label")}
-            </div>
-            <div className="text-xl font-bold text-[#ff6d34]">
-              {Math.round(totalStudyTime)} {t("analytics.hours_unit", { defaultValue: "hrs" })}
-            </div>
-            <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">{rangeLabel}</div>
-            {studyTimeChangeHours !== null && (
-              <div
-                className={`text-xs mt-1 font-medium ${
-                  studyTimeChangeHours >= 0 ? "text-[#28A745]" : "text-red-500"
-                }`}
-              >
-                {studyTimeChangeHours >= 0 ? "↑" : "↓"} {Math.abs(studyTimeChangeHours)}{" "}
-                {t("analytics.hours_unit", { defaultValue: "hrs" })}{" "}
-                {t("analytics.vs_previous_period")}
-              </div>
-            )}
-          </div>
-          <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
-            <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
-              {t("analytics.upcoming_tasks_count")}
-            </div>
-            <div className="text-xl font-bold text-[#FFC107]">
-              {
-                Object.values(tasks)
-                  .flat()
-                  .filter((t) => t.status === "Upcoming").length
-              }
-            </div>
-            <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">
-              {t("analytics.need_attention")}
-            </div>
-          </div>
-        </div>
-
-        {/* Achievements Card */}
-        <div className="mb-8">
-          <AchievementsCard
-            myCourses={myCourses}
-            streak={streak}
-            certificateCount={certificateCount}
-            certificateCourseTitle={certificateCourseTitle}
-            t={t}
-          />
-        </div>
-
-        {/* Upcoming Tasks Card */}
-        <div className="mb-8 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 shadow-sm">
-          <div className="flex items-center justify-between gap-3 mb-5">
-            <div className="flex items-center gap-2">
-              <CalendarDays className="w-5 h-5 text-blue-500" />
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-                {t("analytics.upcoming_card_title")}
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("calendar")}
-              className="flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
-            >
-              {t("analytics.achievements.view_all")}
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          {displayedUpcomingTasks.length > 0 ? (
-            <div className="space-y-3">
-              {displayedUpcomingTasks.map((task) => {
-                const taskId = `${task.date}-${task.index}`;
-                const isChecked = completedTaskKeys.includes(taskId);
-                const isOverdue = task.date < todayKey;
-
-                const taskDate = new Date(`${task.date}T00:00:00`);
-                const tomorrow = new Date(today);
-                tomorrow.setDate(tomorrow.getDate() + 1);
-                const tomorrowKey = formatDateKey(tomorrow);
-
-                const dueLabel =
-                  task.date === todayKey
-                    ? t("analytics.due_today")
-                    : task.date === tomorrowKey
-                      ? t("analytics.due_tomorrow")
-                      : taskDate.toLocaleDateString(i18n.language, {
-                          day: "numeric",
-                          month: "short",
-                        });
-
-                return (
-                  <div
-                    key={taskId}
-                    className="flex items-center gap-3 rounded-lg p-3 bg-gray-50 dark:bg-gray-700/50"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={(e) => handleUpcomingTaskToggle(task, e.target.checked)}
-                      aria-label={task.text}
-                      className="w-4 h-4 shrink-0 cursor-pointer accent-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCurrentDate(
-                          new Date(
-                            Number(task.date.slice(0, 4)),
-                            Number(task.date.slice(5, 7)) - 1,
-                            1,
-                          ),
-                        );
-                        setSelectedDate(task.date);
-                        setActiveTab("calendar");
-                      }}
-                      aria-label={task.text}
-                      className="min-w-0 flex-1 flex items-center justify-between gap-2 text-left rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span
-                          className={`block truncate text-sm font-medium ${
-                            isChecked
-                              ? "line-through text-gray-400"
-                              : "text-gray-800 dark:text-gray-100"
-                          }`}
-                        >
-                          {task.text}
-                        </span>
-
-                        <span
-                          className={`mt-1 block text-xs ${
-                            isOverdue ? "text-red-500" : "text-gray-500 dark:text-gray-400"
-                          }`}
-                        >
-                          {isOverdue
-                            ? `${t("analytics.overdue")} · ${taskDate.toLocaleDateString(
-                                i18n.language,
-                                { day: "numeric", month: "short" },
-                              )}`
-                            : dueLabel}
-                        </span>
-                      </span>
-
-                      <ArrowRight className="w-4 h-4 shrink-0 text-gray-400" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="py-6 text-center">
-              <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">
-                {t("analytics.no_upcoming_tasks")}
+          {/* Welcome Section */}
+          <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-3xl font-bold text-[#2D3436] dark:text-white">
+                {t("analytics.welcome_back_user", { name: user?.name || "Learner" })}
+              </h1>
+              <p className="text-[#2D3436]/70 dark:text-gray-400 mt-2 text-lg">
+                {t("analytics.analytics_subtitle")}
               </p>
+            </div>
+            <div className="no-print flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
+              <DateRangeSelector
+                preset={rangePreset}
+                label={rangeDatesLabel}
+                onSelectPreset={(key) => {
+                  setRangePreset(key);
+                  setCustomRange(null);
+                }}
+                onApplyCustom={(range) => {
+                  setCustomRange(range);
+                  setRangePreset("custom");
+                }}
+              />
+              <ExportReportButton t={t} />
+            </div>
+          </div>
+
+          {/* METRICS CARDS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            {/* 1. Enrolled Courses (Links to /courses) */}
+            <StatCard
+              icon={BookOpen}
+              iconBgColor="bg-blue-50 dark:bg-blue-950/40"
+              iconColor="text-blue-500 dark:text-blue-400"
+              label={t("analytics.enrolled_courses")}
+              value={totalCourses}
+              unit={t("analytics.units.course", { count: totalCourses })}
+              to="/courses"
+              change={null}
+            />
+
+            {/* 2. Attendance Rate (No link, unit is %) */}
+            <StatCard
+              icon={Users}
+              iconBgColor="bg-emerald-50 dark:bg-emerald-950/40"
+              iconColor="text-emerald-500 dark:text-emerald-400"
+              label={t("analytics.attendance_rate")}
+              value={`${attendance}%`}
+              to={null}
+              change={null}
+            />
+
+            {/* 3. Current Streak (No link) */}
+            <StatCard
+              icon={Flame}
+              iconBgColor="bg-orange-50 dark:bg-orange-950/40"
+              iconColor="text-orange-500 dark:text-orange-400"
+              label={t("analytics.current_streak_label")}
+              value={streak}
+              unit={t("analytics.units.day", { count: streak })}
+              to={null}
+              change={null}
+            />
+
+            {/* 4. Certificates (Links to /certificates) */}
+            <StatCard
+              icon={Award}
+              iconBgColor="bg-purple-50 dark:bg-purple-950/40"
+              iconColor="text-purple-500 dark:text-purple-400"
+              label={t("analytics.certificates")}
+              value={certificates}
+              unit={t("analytics.units.certificate", { count: certificates })}
+              to="/certificates"
+              change={null}
+            />
+          </div>
+
+          {/* Quick Stats Row */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
+              <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
+                {t("analytics.average_progress")}
+              </div>
+              <div className="text-xl font-bold text-[#00bea3]">{averageProgress}%</div>
+              <div className="w-full bg-[#F5F5F5] dark:bg-gray-700 rounded-full h-1.5 mt-2">
+                <div
+                  className="bg-gradient-to-r from-[#00bea3] to-[#ff6d34] h-1.5 rounded-full transition-all duration-500"
+                  style={{ width: `${averageProgress}%` }}
+                ></div>
+              </div>
+            </div>
+            <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
+              <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
+                {t("analytics.completed_lessons_count")}
+              </div>
+              <div className="text-xl font-bold text-[#28A745]">
+                {myCourses.reduce((acc, c) => acc + c.completedLessons, 0)}
+              </div>
+              <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">
+                {t("analytics.across_all_courses")}
+              </div>
+            </div>
+            <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
+              <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
+                {t("analytics.total_study_time_label")}
+              </div>
+              <div className="text-xl font-bold text-[#ff6d34]">
+                {formattedTotalStudyTime} {t("analytics.hours_unit", { defaultValue: "hrs" })}
+              </div>
+              <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">{rangeLabel}</div>
+              {studyTimeChangeHours !== null && (
+                <div
+                  className={`text-xs mt-1 font-medium ${
+                    studyTimeChangeHours >= 0 ? "text-[#28A745]" : "text-red-500"
+                  }`}
+                >
+                  {studyTimeChangeHours >= 0 ? "↑" : "↓"} {Math.abs(studyTimeChangeHours)}{" "}
+                  {t("analytics.hours_unit", { defaultValue: "hrs" })}{" "}
+                  {t("analytics.vs_previous_period")}
+                </div>
+              )}
+            </div>
+            <div className="bg-white dark:bg-[#27272A] rounded-xl p-4 shadow-sm">
+              <div className="text-sm text-[#2D3436]/60 dark:text-gray-400">
+                {t("analytics.upcoming_tasks_count")}
+              </div>
+              <div className="text-xl font-bold text-[#FFC107]">
+                {
+                  Object.values(tasks)
+                    .flat()
+                    .filter((t) => t.status === "Upcoming").length
+                }
+              </div>
+              <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">
+                {t("analytics.need_attention")}
+              </div>
+            </div>
+          </div>
+
+          {/* Achievements Card */}
+          <div className="mb-8">
+            <AchievementsCard
+              myCourses={myCourses}
+              streak={streak}
+              certificateCount={certificateCount}
+              certificateCourseTitle={certificateCourseTitle}
+              t={t}
+            />
+          </div>
+
+          {/* Upcoming Tasks Card */}
+          <div className="mb-8 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-3 mb-5">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="w-5 h-5 text-blue-500" />
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+                  {t("analytics.upcoming_card_title")}
+                </h2>
+              </div>
 
               <button
                 type="button"
                 onClick={() => setActiveTab("calendar")}
-                className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                className="flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
               >
-                + {t("analytics.add_task")}
+                {t("analytics.achievements.view_all")}
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
-          )}
-        </div>
 
-        {/* Charts Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-          <CompletionBreakdownCard courses={myCourses} />
-        </div>
+            {displayedUpcomingTasks.length > 0 ? (
+              <div className="space-y-3">
+                {displayedUpcomingTasks.map((task) => {
+                  const taskId = `${task.date}-${task.index}`;
+                  const isChecked = completedTaskKeys.includes(taskId);
+                  const isOverdue = task.date < todayKey;
+
+                  const taskDate = new Date(`${task.date}T00:00:00`);
+                  const tomorrow = new Date(today);
+                  tomorrow.setDate(tomorrow.getDate() + 1);
+                  const tomorrowKey = formatDateKey(tomorrow);
+
+                  const dueLabel =
+                    task.date === todayKey
+                      ? t("analytics.due_today")
+                      : task.date === tomorrowKey
+                        ? t("analytics.due_tomorrow")
+                        : taskDate.toLocaleDateString(i18n.language, {
+                            day: "numeric",
+                            month: "short",
+                          });
+
+                  return (
+                    <div
+                      key={taskId}
+                      className="flex items-center gap-3 rounded-lg p-3 bg-gray-50 dark:bg-gray-700/50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) => handleUpcomingTaskToggle(task, e.target.checked)}
+                        aria-label={task.text}
+                        className="w-4 h-4 shrink-0 cursor-pointer accent-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentDate(
+                            new Date(
+                              Number(task.date.slice(0, 4)),
+                              Number(task.date.slice(5, 7)) - 1,
+                              1,
+                            ),
+                          );
+                          setSelectedDate(task.date);
+                          setActiveTab("calendar");
+                        }}
+                        aria-label={task.text}
+                        className="min-w-0 flex-1 flex items-center justify-between gap-2 text-left rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block truncate text-sm font-medium ${
+                              isChecked
+                                ? "line-through text-gray-400"
+                                : "text-gray-800 dark:text-gray-100"
+                            }`}
+                          >
+                            {task.text}
+                          </span>
+
+                          <span
+                            className={`mt-1 block text-xs ${
+                              isOverdue ? "text-red-500" : "text-gray-500 dark:text-gray-400"
+                            }`}
+                          >
+                            {isOverdue
+                              ? `${t("analytics.overdue")} · ${taskDate.toLocaleDateString(
+                                  i18n.language,
+                                  { day: "numeric", month: "short" },
+                                )}`
+                              : dueLabel}
+                          </span>
+                        </span>
+
+                        <ArrowRight className="w-4 h-4 shrink-0 text-gray-400" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="py-6 text-center">
+                <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">
+                  {t("analytics.no_upcoming_tasks")}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("calendar")}
+                  className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  + {t("analytics.add_task")}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Charts Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+            <WeeklyStudyTimeCard studySessions={studySessions} />
+
+            <CompletionBreakdownCard courses={myCourses} />
+            <CourseProgressCard courses={myCourses} className="md:col-span-2 lg:col-span-1" />
+          </div>
+        </section>
 
         {/* Tab Navigation */}
-        <div className="flex gap-2 mb-6 border-b border-[#CCCCCC] dark:border-gray-700">
+        <div className="no-print flex gap-2 mb-6 border-b border-[#CCCCCC] dark:border-gray-700">
           <button
             onClick={() => setActiveTab("courses")}
             className={`px-4 py-2 font-medium transition-colors relative ${
@@ -1322,6 +1336,91 @@ const Analytics = () => {
         }
         .animate-shimmer {
           animation: shimmer 2s infinite;
+        }
+
+        .analytics-print-header {
+          display: none;
+        }
+
+        @media print {
+          @page {
+            margin: 12mm;
+          }
+
+          html,
+          body {
+            background: #ffffff !important;
+            color: #222222 !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+
+          body * {
+            visibility: hidden !important;
+          }
+
+          .analytics-print-area,
+          .analytics-print-area * {
+            visibility: visible !important;
+          }
+
+          .analytics-print-area {
+            position: absolute !important;
+            inset: 0 auto auto 0 !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+            color: #222222 !important;
+          }
+
+          .analytics-print-header {
+            display: block !important;
+            margin-bottom: 24px !important;
+            color: #222222 !important;
+          }
+
+          .analytics-print-header h1 {
+            margin-bottom: 12px;
+            font-size: 24px;
+            font-weight: 700;
+          }
+
+          .analytics-print-header p {
+            margin: 4px 0;
+            font-size: 12px;
+          }
+
+          .no-print {
+            display: none !important;
+          }
+
+          .analytics-print-area,
+          .analytics-print-area * {
+            color: #222222 !important;
+            border-color: #dddddd !important;
+            box-shadow: none !important;
+          }
+
+          .analytics-print-area [class*="bg-"] {
+            background-color: #ffffff !important;
+          }
+
+          .analytics-print-area > div {
+            break-inside: avoid-page;
+          }
+
+          .analytics-print-area svg,
+          .analytics-print-area canvas {
+            max-width: 100% !important;
+            break-inside: avoid-page;
+          }
+
+          .analytics-print-area a {
+            color: #222222 !important;
+            text-decoration: none !important;
+          }
         }
       `}</style>
     </>

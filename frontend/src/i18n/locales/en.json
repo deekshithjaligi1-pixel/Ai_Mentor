@@ -254,6 +254,13 @@
     }
   },
   "analytics": {
+    "export_report": "Export Report",
+    "export_preparing": "Preparing report for printing...",
+    "export_error": "Unable to open the print dialog. Please try again.",
+    "report_title": "Learning Analytics Report",
+    "report_student": "Student",
+    "report_date_range": "Date range",
+    "report_created": "Created on",
     "title": "Analytics",
     "subtitle": "Track your learning progress",
     "loading": "Loading analytics...",
@@ -355,6 +362,14 @@
     "delete_task_confirm": "Are you sure you want to delete this task?",
     "task_exists_error": "Task already exists for this date.",
     "hours_unit": "hrs",
+    "weekly_study_time_title": "Weekly Study Time",
+    "weekly_study_time_subtitle": "Hours studied each day this week",
+    "weekly_study_time_hours_value": "{{value}} hours",
+    "weekly_study_time_aria": "Weekly study time: total {{total}} hours, most on {{day}}",
+    "weekly_study_time_col_day": "Day",
+    "weekly_study_time_col_hours": "Hours",
+    "weekly_study_time_empty_title": "No study time recorded this week",
+    "weekly_study_time_empty_hint": "Your study hours will show up here once you start learning.",
     "this_week": "this week",
     "completion_breakdown": {
       "title": "Completion Breakdown",
@@ -368,6 +383,12 @@
       "status_header": "Status",
       "count_header": "Courses",
       "percentage_header": "Percentage"
+    },
+    "course_progress": {
+      "title": "Course Progress",
+      "empty_state_message": "Enrol in a course to see your progress",
+      "lessons_completed": "{{completed}} / {{total}} lessons",
+      "progress_aria": "{{title}} progress: {{progress}}%"
     }
   },
   "discussions": {
@@ -499,5 +520,34 @@
     "continue_learning": "Continue Learning",
     "download": "Download Certificate",
     "generating": "Generating..."
+  },
+  "assistant": {
+    "errors": {
+      "config": "The AI assistant is offline. Please try again later.",
+      "rate_limited": "Too many requests. Please wait a moment and try again.",
+      "unavailable": "The AI service is temporarily unavailable. Please try again shortly.",
+      "timeout": "The AI service took too long to respond. Please try again shortly.",
+      "generic": "The AI assistant is unavailable. Please try again later.",
+      "malformed_response": "The AI assistant could not generate a response. Please try again.",
+      "moderated": "I can help you explore this topic in a safe, educational way. Please try rephrasing your question.",
+      "network": "The AI service is temporarily unavailable. Please try again shortly."
+    },
+    "responses": {
+      "out_of_scope": "I can help with your courses and learning on this platform. Want me to explain a topic from one of your courses?",
+      "unknown": "Unknown",
+      "student": "Student",
+      "open_route": "You can open {{route}}.",
+      "no_courses": "You are not enrolled in any courses.",
+      "course_list": "Hi {{name}}, you are currently enrolled in:\n\n{{courses}}",
+      "no_preferences": "No learning preferences found.",
+      "preferences": "Learning Goal: {{goal}}\nExperience Level: {{experience}}\nExplanation Type: {{explanation}}\nLearning Style: {{style}}\nTeaching Pace: {{pace}}\nExample Type: {{examples}}\nFocus Area: {{focus}}",
+      "no_active_lesson": "I couldn't find an active lesson.",
+      "current_lesson": "You were last studying {{lesson}} in {{course}}.",
+      "settings": "Theme: {{theme}}\nLanguage: {{language}}",
+      "progress": "Hi {{name}},\nYou are enrolled in {{courseCount}} course(s).\nTotal completed lessons: {{completedCount}}\n{{courseProgress}}",
+      "take_you_there": "I can take you there.",
+      "empty_response": "I couldn't generate a response. Please try asking in a different way.",
+      "course_progress_line": "{{course}}: {{completedCount}} completed lessons"
+    }
   }
 }

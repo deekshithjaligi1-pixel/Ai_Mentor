@@ -12,6 +12,12 @@
     "path": "/courses"
   },
   {
+    "id": "saved_courses",
+    "icon": "/AI_Tutor_New_UI/Icons/my_courses.svg",
+    "label": "Saved Courses",
+    "path": "/saved-courses"
+  },
+  {
     "id": "code-explainer",
     "icon": "/AI_Tutor_New_UI/Icons/my_courses.svg",
     "label": "Code Explainer",

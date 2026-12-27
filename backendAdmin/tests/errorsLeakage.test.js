@@ -1,3 +1,4 @@
+import "../../shared/server/prime-test-token.mjs";
 import { test, describe, before, after, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -9,7 +10,7 @@ process.env.AI_SERVICE_URL = "http://ai.invalid";
 process.env.AI_SERVICE_KEY = "test-service-key";
 
 const { default: app } = await import("../server.js");
-const { Admin, User, Course } = await import("../models/index.js");
+const { Admin, User, Course, Module } = await import("../models/index.js");
 
 const SECRET_DB = 'relation "Users" does not exist (SQLSTATE 42P01) at /srv/models/User.js:42';
 const GENERIC = "Internal server error";
@@ -138,6 +139,7 @@ describe("syllabus provider errors", () => {
 
   test("provider returns an error payload", async () => {
     mock.method(Course, "findByPk", async () => course);
+    mock.method(Module, "findOne", async () => null);
     mock.method(globalThis, "fetch", async () => ({
       ok: true,
       json: async () => ({ error: "401 invalid api key REDACTED_API_KEY for model xyz" }),
@@ -154,6 +156,7 @@ describe("syllabus provider errors", () => {
 
   test("provider responds with a failure status", async () => {
     mock.method(Course, "findByPk", async () => course);
+    mock.method(Module, "findOne", async () => null);
     mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
     const res = await call("POST", path);
     expectSyllabusFailure(res, {
@@ -161,11 +164,15 @@ describe("syllabus provider errors", () => {
       code: "PROVIDER_UNAVAILABLE",
       retryable: true,
     });
-    assert.ok(!loggedText().includes("503"));
+    const { requestId, ...fields } = JSON.parse(loggedText());
+    assert.equal(requestId, res.body.requestId);
+    assert.equal(fields.errorCode, "PROVIDER_UNAVAILABLE");
+    assert.ok(!JSON.stringify(fields).includes("503"));
   });
 
   test("provider is unreachable", async () => {
     mock.method(Course, "findByPk", async () => course);
+    mock.method(Module, "findOne", async () => null);
     mock.method(globalThis, "fetch", async () => {
       throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
     });

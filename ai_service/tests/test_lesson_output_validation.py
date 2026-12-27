@@ -43,12 +43,34 @@ def request_data():
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-            ("  A lesson" + "\n" + " with   spacing  ", "A lesson with spacing"),
+        ("  A lesson" + "\n" + " with   spacing  ", "A lesson with spacing"),
         ("A valid narration.", "A valid narration."),
     ],
 )
 def test_valid_lesson_output_is_normalized(value, expected):
     assert validate_lesson_script(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("# Lesson Title\nThis is **bold** text.", "Lesson Title This is bold text."),
+        ("- First point\n- Second point", "First point Second point"),
+        ("[OpenAI](https://example.com)", "OpenAI"),
+        ("Use `print('hello')` in Python.", "Use print('hello') in Python."),
+        ("![diagram](https://example.com/image.png)", "diagram"),
+        ("> A quoted lesson", "A quoted lesson"),
+        ("A lesson 😊 with symbols!", "A lesson with symbols!"),
+        ("C++ and C# are programming languages.", "C++ and C# are programming languages."),
+    ],
+)
+def test_markdown_lesson_output_is_sanitized(value, expected):
+    assert validate_lesson_script(value) == expected
+
+
+def test_formatting_only_lesson_output_is_rejected():
+    with pytest.raises(ValueError, match="empty"):
+        validate_lesson_script("### ** ~~")
 
 
 @pytest.mark.parametrize("value", [None, 123, "", "   ", " " + "\n" + "  "])
@@ -63,13 +85,14 @@ def test_overlong_lesson_output_is_rejected():
 
 
 def test_valid_gemini_output_returns_normalized_script():
-    with patch.object(
-        provider_manager.gemini_provider,
-        "generate_lesson_script",
-        return_value=("  Gemini" + "\n" + " lesson  ", "gemini", GEMINI_MODEL),
-    ) as gemini, patch.object(
-        provider_manager.groq_provider, "generate_lesson_script"
-    ) as groq:
+    with (
+        patch.object(
+            provider_manager.gemini_provider,
+            "generate_lesson_script",
+            return_value=("  Gemini" + "\n" + " lesson  ", "gemini", GEMINI_MODEL),
+        ) as gemini,
+        patch.object(provider_manager.groq_provider, "generate_lesson_script") as groq,
+    ):
         result = provider_manager.generate_lesson_script(request_data())
 
     assert result == ("Gemini lesson", "gemini", GEMINI_MODEL)
@@ -79,15 +102,18 @@ def test_valid_gemini_output_returns_normalized_script():
 
 def test_invalid_gemini_output_falls_back_to_groq_once():
     groq_result = (" Groq" + "\n" + " lesson ", "groq", "test-groq-model")
-    with patch.object(
-        provider_manager.gemini_provider,
-        "generate_lesson_script",
-        return_value=("   ", "gemini", GEMINI_MODEL),
-    ) as gemini, patch.object(
-        provider_manager.groq_provider,
-        "generate_lesson_script",
-        return_value=groq_result,
-    ) as groq:
+    with (
+        patch.object(
+            provider_manager.gemini_provider,
+            "generate_lesson_script",
+            return_value=("   ", "gemini", GEMINI_MODEL),
+        ) as gemini,
+        patch.object(
+            provider_manager.groq_provider,
+            "generate_lesson_script",
+            return_value=groq_result,
+        ) as groq,
+    ):
         result = provider_manager.generate_lesson_script(request_data())
 
     assert result == ("Groq lesson", "groq", "test-groq-model")
@@ -105,15 +131,18 @@ def test_invalid_gemini_output_falls_back_to_groq_once():
     ],
 )
 def test_malformed_groq_response_fails_safely(groq_result):
-    with patch.object(
-        provider_manager.gemini_provider,
-        "generate_lesson_script",
-        return_value=("", "gemini", GEMINI_MODEL),
-    ), patch.object(
-        provider_manager.groq_provider,
-        "generate_lesson_script",
-        return_value=groq_result,
-    ) as groq:
+    with (
+        patch.object(
+            provider_manager.gemini_provider,
+            "generate_lesson_script",
+            return_value=("", "gemini", GEMINI_MODEL),
+        ),
+        patch.object(
+            provider_manager.groq_provider,
+            "generate_lesson_script",
+            return_value=groq_result,
+        ) as groq,
+    ):
         with pytest.raises(ProviderGenerationError):
             provider_manager.generate_lesson_script(request_data())
 
@@ -121,15 +150,18 @@ def test_malformed_groq_response_fails_safely(groq_result):
 
 
 def test_both_providers_failing_are_attempted_only_once():
-    with patch.object(
-        provider_manager.gemini_provider,
-        "generate_lesson_script",
-        return_value=("", "gemini", GEMINI_MODEL),
-    ) as gemini, patch.object(
-        provider_manager.groq_provider,
-        "generate_lesson_script",
-        side_effect=RuntimeError("private provider detail"),
-    ) as groq:
+    with (
+        patch.object(
+            provider_manager.gemini_provider,
+            "generate_lesson_script",
+            return_value=("", "gemini", GEMINI_MODEL),
+        ) as gemini,
+        patch.object(
+            provider_manager.groq_provider,
+            "generate_lesson_script",
+            side_effect=RuntimeError("private provider detail"),
+        ) as groq,
+    ):
         with pytest.raises(ProviderGenerationError):
             provider_manager.generate_lesson_script(request_data())
 
@@ -144,14 +176,17 @@ async def test_invalid_outputs_fail_job_without_creating_output_files(
     monkeypatch.setattr(lesson_pipeline, "BASE_DIR", str(tmp_path))
     private_text = "PRIVATE_GENERATED_CONTENT_" * 500
 
-    with patch.object(
-        provider_manager.gemini_provider,
-        "generate_lesson_script",
-        return_value=(private_text, "gemini", GEMINI_MODEL),
-    ), patch.object(
-        provider_manager.groq_provider,
-        "generate_lesson_script",
-        return_value=(private_text, "groq", "test-groq-model"),
+    with (
+        patch.object(
+            provider_manager.gemini_provider,
+            "generate_lesson_script",
+            return_value=(private_text, "gemini", GEMINI_MODEL),
+        ),
+        patch.object(
+            provider_manager.groq_provider,
+            "generate_lesson_script",
+            return_value=(private_text, "groq", "test-groq-model"),
+        ),
     ):
         await api.process_lesson(request_data(), "invalid-output-test")
 

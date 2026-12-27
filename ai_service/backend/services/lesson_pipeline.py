@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
 import os
 import sys
 import time
@@ -15,10 +14,11 @@ from backend.schemas.lessons import LessonRequest
 from backend.services.job_tracker import (
     active_jobs,
     job_lock,
-    job_status,
+    init_job_processing,
     mark_job_failed,
+    mark_job_ready,
     shutdown_failed_jobs,
-    remove_failed_generation_cache,
+    update_job_stage,
 )
 from backend.services import media_processor
 from backend.services.providers import manager as provider_manager
@@ -27,6 +27,7 @@ from backend.services.providers.validation import (
     validate_lesson_script,
 )
 import backend.avatar_service as avatar_module
+from backend.config import MAX_AVATAR_DOWNLOAD_BYTES
 import backend.voices as voices
 from backend.utils.logging_utils import log_event, short_error
 from backend.utils.subtitles import write_subtitles
@@ -56,6 +57,93 @@ def _resolve_asyncio() -> Any:
     if api_module is not None and hasattr(api_module, "asyncio"):
         return getattr(api_module, "asyncio")
     return asyncio
+
+
+def download_avatar_source(
+    url: str,
+    target_path: str,
+    max_bytes: int | None = None,
+    chunk_size: int = 64 * 1024,
+    timeout: int = 120,
+    requests_lib: Any = requests,
+    os_lib: Any = os,
+) -> int:
+    """Download avatar video using streaming, size-limiting, and atomic file creation.
+
+    Streams the remote video in 64 KB chunks rather than loading the whole payload into RAM.
+    Enforces a maximum size limit upfront (via Content-Length) and mid-stream (via byte counting).
+    Writes chunks to a temporary '.part' file first, then atomically renames to target_path
+    once completely received. Cleans up any partial file on failure.
+
+    Args:
+        url: Remote URL of the avatar video to download.
+        target_path: Destination filesystem path for the completed video file.
+        max_bytes: Maximum allowed download size in bytes (defaults to MAX_AVATAR_DOWNLOAD_BYTES).
+        chunk_size: Size of each read chunk in bytes (default 64 KB).
+        timeout: HTTP request timeout in seconds (default 120s).
+        requests_lib: HTTP client library (supports dependency injection for testing).
+        os_lib: OS library (supports dependency injection for testing).
+
+    Returns:
+        int: Total number of bytes successfully downloaded.
+
+    Raises:
+        ValueError: If Content-Length or total streamed bytes exceed max_bytes.
+        HTTPError: If the remote HTTP server returns an error status code.
+    """
+    if max_bytes is None:
+        max_bytes = MAX_AVATAR_DOWNLOAD_BYTES
+
+    if max_bytes <= 0 or chunk_size <= 0:
+        raise ValueError("Avatar byte limit and chunk size must be positive")
+
+    # Write chunks to a temporary .part file first to avoid corrupted files if interrupted
+    temp_path = f"{target_path}.part"
+    total_bytes = 0
+
+    try:
+        # Ensure destination directory exists
+        parent_dir = os_lib.path.dirname(target_path)
+        if parent_dir:
+            os_lib.makedirs(parent_dir, exist_ok=True)
+
+        # Open stream connection without loading the whole file into RAM
+        with requests_lib.get(url, stream=True, timeout=timeout) as response:
+            response.raise_for_status()
+
+            # Fast check: reject upfront if Content-Length header already exceeds limit
+            content_length = response.headers.get("Content-Length")
+            if content_length and str(content_length).strip().isdigit():
+                if int(content_length) > max_bytes:
+                    raise ValueError(
+                        f"Avatar video size ({content_length} bytes) exceeds limit of {max_bytes} bytes"
+                    )
+
+            # Stream chunks (default 64 KB) to avoid large memory spikes
+            with open(temp_path, "wb") as f:
+                for chunk in response.iter_content(chunk_size=chunk_size):
+                    if not chunk:
+                        continue
+                    total_bytes += len(chunk)
+                    # Abort immediately if incoming stream exceeds allowed limit
+                    if total_bytes > max_bytes:
+                        raise ValueError(
+                            f"Avatar video exceeded maximum allowed size of {max_bytes} bytes"
+                        )
+                    f.write(chunk)
+
+        if not total_bytes:
+            raise ValueError("Avatar video is empty")
+        os_lib.replace(temp_path, target_path)
+        return total_bytes
+    except Exception:
+        # Always clean up any leftover partial file on failure or abort
+        try:
+            if os_lib.path.exists(temp_path):
+                os_lib.remove(temp_path)
+        except OSError:
+            pass
+        raise
 
 
 async def run_tracked_lesson(data: LessonRequest, base_filename: str) -> None:
@@ -89,25 +177,9 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
     model_used = "unknown"
     audio_seconds = 0.0
 
-    # 1️⃣ Initialize job_status entry if not present
-    if base_filename not in job_status:
-        job_status[base_filename] = {
-            "status": "processing",
-            "meta": {
-                "timestamps": {
-                    "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat()
-                }
-            },
-        }
-    else:
-        job_status[base_filename]["status"] = "processing"
-        if "meta" not in job_status[base_filename]:
-            job_status[base_filename]["meta"] = {"timestamps": {}}
-        if "timestamps" not in job_status[base_filename]["meta"]:
-            job_status[base_filename]["meta"]["timestamps"] = {}
-        job_status[base_filename]["meta"]["timestamps"]["started_at"] = (
-            datetime.datetime.now(datetime.timezone.utc).isoformat()
-        )
+    if base_filename in shutdown_failed_jobs:
+        return
+    init_job_processing(base_filename)
 
     try:
         log_event(
@@ -119,13 +191,12 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
         )
 
         log_event("INFO", "User preferences", configured=bool(data.preferences))
-
+        # Stage 1: Generate the educational script
+        update_job_stage(base_filename, "script_generation")
         script_generator = _resolve_callable(
             "generate_lesson_script", provider_manager.generate_lesson_script
         )
-        script, provider_used, model_used = await eff_asyncio.to_thread(
-            script_generator, data
-        )
+        script, provider_used, model_used = await eff_asyncio.to_thread(script_generator, data)
         script = validate_lesson_script(script)
         log_event("INFO", "Script prepared", words=len(script.split()))
 
@@ -141,7 +212,9 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
 
         text_path = eff_os.path.join(text_dir, f"{base_filename}.txt")
         audio_path = eff_os.path.join(audio_dir, f"{base_filename}.mp3")
-        final_video = eff_os.path.join(video_dir, f"{base_filename}.mp4")
+        # Stage unmarked renders outside the publicly mounted video directory.
+        final_video = eff_os.path.join(audio_dir, f"{base_filename}.mp4")
+        delivery_path = eff_os.path.join(video_dir, f"{base_filename}.mp4")
 
         # 3️⃣ Save Text to File
         with open(text_path, "w", encoding="utf-8") as f:
@@ -158,9 +231,10 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
             selected_voice = voices.get_voice(data.voice_id)
             rate = data.speech_rate if data.speech_rate else "+0%"
             pitch = data.speech_pitch if data.speech_pitch else "+0Hz"
-
+            # Stage 2: Generate AI audio narration
+            update_job_stage(base_filename, "audio_generation")
             tts_fn = _resolve_callable("generate_tts", media_processor.generate_tts)
-            await tts_fn(
+            timing_events = await tts_fn(
                 script, audio_path, voice_id=selected_voice, rate=rate, pitch=pitch
             )
 
@@ -180,7 +254,8 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
                 failure_code="narration_failed",
             )
             return
-
+        # Stage 3: Render and synchronize the video
+        update_job_stage(base_filename, "video_rendering")
         # 5️⃣ Try AI Avatar Video
         avatar_video_url = None
         renderer_used = "did"
@@ -195,18 +270,18 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
 
             log_event("OK", "D-ID avatar render completed")
 
-            video_response = await asyncio.to_thread(
-                requests_mod.get,
-                avatar_video_url,
-                timeout=120,
-            )
-            video_response.raise_for_status()
+            avatar_download = eff_os.path.join(audio_dir, f"{base_filename}.avatar-source.mp4")
 
-            avatar_download = eff_os.path.join(
-                video_dir, f"{base_filename}.avatar-source.mp4"
+            # Stream avatar video in chunks with size limiting instead of loading it entirely into RAM
+            download_fn = _resolve_callable("download_avatar_source", download_avatar_source)
+            await eff_asyncio.to_thread(
+                download_fn,
+                avatar_video_url,
+                avatar_download,
+                requests_lib=requests_mod,
+                os_lib=eff_os,
             )
-            with open(avatar_download, "wb") as video_file:
-                video_file.write(video_response.content)
+
             log_event(
                 "OK",
                 "Avatar video downloaded",
@@ -217,29 +292,24 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
                 "build_avatar_normalization_args",
                 media_processor.build_avatar_normalization_args,
             )
-            normalize_process = await eff_asyncio.create_subprocess_exec(
-                *norm_args_fn(avatar_download, final_video),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _normalize_stdout, normalize_stderr = (
-                await normalize_process.communicate()
-            )
             try:
-                if eff_os.path.exists(avatar_download):
-                    eff_os.remove(avatar_download)
-            except OSError as cleanup_error:
-                log_event(
-                    "WARN",
-                    "Avatar source cleanup failed",
-                    error=short_error(cleanup_error),
+                code, diagnostics = await media_processor.run_ffmpeg_command(
+                    norm_args_fn(avatar_download, final_video)
                 )
-            if normalize_process.returncode != 0:
-                raise RuntimeError(normalize_stderr.decode(errors="replace"))
+                if code:
+                    raise RuntimeError(diagnostics)
+            finally:
+                try:
+                    if eff_os.path.exists(avatar_download):
+                        eff_os.remove(avatar_download)
+                except OSError as cleanup_error:
+                    log_event(
+                        "WARN",
+                        "Avatar source cleanup failed",
+                        error=short_error(cleanup_error),
+                    )
             if not eff_os.path.exists(final_video):
-                raise RuntimeError(
-                    "Avatar normalization completed without an output video"
-                )
+                raise RuntimeError("Avatar normalization completed without an output video")
             log_event(
                 "OK",
                 "Avatar video normalized to landscape",
@@ -284,7 +354,23 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
             run_ffmpeg_fn = _resolve_callable(
                 "run_ffmpeg_command", media_processor.run_ffmpeg_command
             )
-            ffmpeg_returncode, error_msg = await run_ffmpeg_fn(ffmpeg_args)
+
+            render_ok = False
+            try:
+                ffmpeg_returncode, error_msg = await run_ffmpeg_fn(ffmpeg_args)
+                render_ok = ffmpeg_returncode == 0
+            finally:
+                if not render_ok:
+                    try:
+                        if eff_os.path.exists(final_video):
+                            eff_os.remove(final_video)
+                    except OSError as cleanup_error:
+                        log_event(
+                            "WARN",
+                            "Partial video cleanup failed",
+                            error=short_error(cleanup_error),
+                        )
+
             if ffmpeg_returncode != 0:
                 error_msg = error_msg or "FFmpeg exited without diagnostic output"
                 log_event(
@@ -309,11 +395,36 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
 
             log_event("OK", "FFmpeg video render completed")
 
+        # 6.4 Apply mandatory AI-generated content disclosure.
+        try:
+            disclosure_fn = _resolve_callable(
+                "apply_ai_disclosure_watermark",
+                media_processor.apply_ai_disclosure_watermark,
+            )
+            await disclosure_fn(final_video)
+            eff_os.replace(final_video, delivery_path)
+            final_video = delivery_path
+            log_event("OK", "AI-generated disclosure watermark applied")
+        except Exception as disclosure_error:
+            log_event(
+                "ERROR",
+                "AI disclosure watermark failed; refusing video delivery",
+                error=short_error(disclosure_error),
+            )
+            mark_job_failed(
+                base_filename,
+                failure_code="ai_disclosure_failed",
+            )
+            return
+
         # 6.5 Generate subtitles (.vtt + .srt)
         vtt_path, srt_path = None, None
         try:
             vtt_path, srt_path = subtitles_writer(
-                script, audio_path, eff_os.path.join(video_dir, base_filename)
+                script,
+                audio_path,
+                eff_os.path.join(video_dir, base_filename),
+                timing_events=timing_events,
             )
             log_event("OK", "Subtitle files created")
         except Exception as sub_err:
@@ -322,12 +433,14 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
                 "Subtitle generation failed; video remains available",
                 error=short_error(sub_err),
             )
-
-        # 7️⃣ Upload to Cloudinary
+        # Stage 4: Upload video to Cloudinary
+        update_job_stage(base_filename, "cloudinary_upload")
+        # 7. Upload to Cloudinary
         cloudinary_url = None
         try:
             log_event("RUN", "Uploading lesson video")
-            upload_result = cloudinary_mod.uploader.upload(
+            upload_result = await asyncio.to_thread(
+                cloudinary_mod.uploader.upload,
                 final_video,
                 resource_type="video",
                 folder="ai_mentor/videos",
@@ -344,13 +457,6 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
                 error=short_error(cloud_err),
             )
 
-        job_status[base_filename].update(
-            {
-                "status": "ready",
-                "cloudinary_url": cloudinary_url,
-            }
-        )
-
         local_video_url = f"/video-stream/{base_filename}.mp4"
         local_vtt_url = f"/video-stream/{base_filename}.vtt" if vtt_path else None
         local_srt_url = f"/video-stream/{base_filename}.srt" if srt_path else None
@@ -358,19 +464,25 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
 
         if vtt_path and srt_path:
             try:
-                vtt_url = cloudinary_mod.uploader.upload(
-                    vtt_path,
-                    resource_type="raw",
-                    folder="ai_mentor/subtitles",
-                    public_id=f"{base_filename}.vtt",
-                    overwrite=True,
+                vtt_url = (
+                    await asyncio.to_thread(
+                        cloudinary_mod.uploader.upload,
+                        vtt_path,
+                        resource_type="raw",
+                        folder="ai_mentor/subtitles",
+                        public_id=f"{base_filename}.vtt",
+                        overwrite=True,
+                    )
                 ).get("secure_url")
-                srt_url = cloudinary_mod.uploader.upload(
-                    srt_path,
-                    resource_type="raw",
-                    folder="ai_mentor/subtitles",
-                    public_id=f"{base_filename}.srt",
-                    overwrite=True,
+                srt_url = (
+                    await asyncio.to_thread(
+                        cloudinary_mod.uploader.upload,
+                        srt_path,
+                        resource_type="raw",
+                        folder="ai_mentor/subtitles",
+                        public_id=f"{base_filename}.srt",
+                        overwrite=True,
+                    )
                 ).get("secure_url")
                 log_event("OK", "Subtitle files uploaded")
             except Exception as sub_up_err:
@@ -397,26 +509,24 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
             )
 
         if base_filename not in shutdown_failed_jobs:
-            if base_filename in job_status:
-                job_status[base_filename]["status"] = "ready"
-                job_status[base_filename]["cloudinary_url"] = cloudinary_url
-                job_status[base_filename]["local_video_url"] = local_video_url
-                job_status[base_filename]["subtitle_url"] = subtitle_vtt_url
-                job_status[base_filename]["subtitle_vtt_url"] = subtitle_vtt_url
-                job_status[base_filename]["subtitle_srt_url"] = subtitle_srt_url
-
-                meta = job_status[base_filename].setdefault("meta", {})
-                timestamps = meta.setdefault("timestamps", {})
-                meta["provider"] = provider_used
-                meta["model"] = model_used
-                meta["duration_ms"] = duration_ms
-                meta["audio_seconds"] = audio_seconds
-                meta["word_count"] = len(script.split())
-                meta["renderer"] = renderer_used
-                meta["media"] = media_metadata
-                timestamps["completed_at"] = datetime.datetime.now(
-                    datetime.timezone.utc
-                ).isoformat()
+            mark_job_ready(
+                base_filename=base_filename,
+                cloudinary_url=cloudinary_url,
+                local_video_url=local_video_url,
+                subtitle_vtt_url=subtitle_vtt_url,
+                subtitle_srt_url=subtitle_srt_url,
+                meta_info={
+                    "provider": provider_used,
+                    "model": model_used,
+                    "duration_ms": duration_ms,
+                    "audio_seconds": audio_seconds,
+                    "word_count": len(script.split()),
+                    "renderer": renderer_used,
+                    "media": media_metadata,
+                    "ai_disclosure": True,
+                    "ai_disclosure_label": "AI-GENERATED CONTENT",
+                },
+            )
 
         log_event(
             "READY",
@@ -462,9 +572,7 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
             base_filename,
             e,
             failure_code=(
-                "provider_failed"
-                if isinstance(e, ProviderGenerationError)
-                else "generation_failed"
+                "provider_failed" if isinstance(e, ProviderGenerationError) else "generation_failed"
             ),
         )
         log_event("ERROR", "Lesson generation failed", job=base_filename, error=short_error(e))

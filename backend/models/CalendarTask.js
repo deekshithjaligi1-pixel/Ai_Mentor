@@ -24,12 +24,17 @@ CalendarTask.init(
       type: DataTypes.STRING,
       defaultValue: "Upcoming",
     },
+    deletedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
   },
   {
     sequelize,
     modelName: "CalendarTask",
     tableName: "CalendarTasks",
     timestamps: true,
+    paranoid: true,
   },
 );
 export default CalendarTask;

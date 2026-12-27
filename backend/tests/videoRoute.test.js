@@ -1,3 +1,4 @@
+import "../../shared/server/prime-test-token.mjs";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -7,6 +8,7 @@ import jwt from "jsonwebtoken";
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "test-secret";
 process.env.AI_SERVICE_URL = "http://ai-service.test";
+process.env.AI_SERVICE_KEY = "test-ai-service-key";
 
 const { default: express } = await import("express");
 const { default: AIVideo } = await import("../models/AIVideo.js");
@@ -14,7 +16,9 @@ const { default: User } = await import("../models/User.js");
 const { default: aiRoutes } = await import("../routes/aiRoutes.js");
 
 // In-memory stand-ins for the database.
-const VIDEOS = [{ id: "video-1", courseId: 1, jobId: "Intro_20260101_120000" }];
+const VIDEOS = [
+  { id: "82a136a0-5241-4f33-b84c-a234c95ffffd", courseId: 1, jobId: "Intro_20260101_120000" },
+];
 const USERS = {
   1: { id: 1, purchasedCourses: [{ courseId: 1 }, { courseId: 2 }] },
   2: { id: 2, purchasedCourses: [{ courseId: 2 }] },
@@ -38,6 +42,8 @@ before(async () => {
 
   globalThis.fetch = async (url, opts) => {
     if (String(url).startsWith(process.env.AI_SERVICE_URL)) {
+      assert.equal(opts.headers.Authorization, "Bearer fixture-token");
+      assert.equal(opts.headers["x-service-key"], process.env.AI_SERVICE_KEY);
       upstreamCalls.push(String(url));
       return new Response(VIDEO_BYTES, { status: 200 });
     }
@@ -67,14 +73,14 @@ const get = (path, userId) =>
 
 test("unauthenticated request returns 401 and never reaches the AI service", async () => {
   upstreamCalls.length = 0;
-  const res = await get("/api/ai/video/1/video-1.mp4");
+  const res = await get("/api/ai/video/1/82a136a0-5241-4f33-b84c-a234c95ffffd.mp4");
   assert.equal(res.status, 401);
   assert.equal(upstreamCalls.length, 0);
 });
 
 test("enrolled user gets the video for the matching course", async () => {
   upstreamCalls.length = 0;
-  const res = await get("/api/ai/video/1/video-1.mp4", 1);
+  const res = await get("/api/ai/video/1/82a136a0-5241-4f33-b84c-a234c95ffffd.mp4", 1);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type"), "video/mp4");
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), VIDEO_BYTES);
@@ -92,7 +98,7 @@ test("mismatched courseId returns 404 even if the user owns that course", async 
 
 test("user not enrolled in the course returns 403", async () => {
   upstreamCalls.length = 0;
-  const res = await get("/api/ai/video/1/video-1.mp4", 2);
+  const res = await get("/api/ai/video/1/82a136a0-5241-4f33-b84c-a234c95ffffd.mp4", 2);
   assert.equal(res.status, 403);
   assert.equal(upstreamCalls.length, 0);
 });
@@ -108,5 +114,12 @@ test("non-mp4 filenames and non-numeric courseIds return 404", async () => {
   upstreamCalls.length = 0;
   assert.equal((await get("/api/ai/video/1/Intro_20260101_120000.txt", 1)).status, 404);
   assert.equal((await get("/api/ai/video/abc/Intro_20260101_120000.mp4", 1)).status, 404);
+  assert.equal(upstreamCalls.length, 0);
+});
+
+test("a valid UUID from another course cannot be used for playback", async () => {
+  upstreamCalls.length = 0;
+  const res = await get("/api/ai/video/2/82a136a0-5241-4f33-b84c-a234c95ffffd.mp4", 1);
+  assert.equal(res.status, 404);
   assert.equal(upstreamCalls.length, 0);
 });

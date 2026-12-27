@@ -1,50 +1,9 @@
 import { User, Course, CommunityPost, Report } from "../models/index.js";
 import { sequelize } from "../config/db.js";
 import { sendServerError } from "../utils/apiError.js";
+import { buildPaginationMeta, parseReportQuery } from "../utils/reportQuery.js";
 
-const ensureReportSeed = async () => {
-  // Never seed sample/test data outside of development.
-  if (process.env.NODE_ENV === "production") return;
-  try {
-    await CommunityPost.sync();
-    await Report.sync();
-
-    if ((await Report.count()) > 0) return;
-    let users = await User.findAll({ limit: 2 });
-    if (users.length < 2) {
-      users = await User.bulkCreate([
-        { name: "John Reporter", email: "john@example.com", role: "user" },
-        { name: "Alice Author", email: "alice@example.com", role: "user" },
-      ]);
-    }
-    let post = await CommunityPost.findOne();
-    if (!post) {
-      post = await CommunityPost.create({
-        content: "This is a suspicious community post that might get reported.",
-        userId: users[1].id,
-      });
-    }
-    await Report.bulkCreate([
-      {
-        reporterId: users[0].id,
-        postId: post.id,
-        reason: "spam",
-        description: "This looks like a spam message to me.",
-        status: "pending",
-      },
-      {
-        reporterId: users[0].id,
-        postId: post.id,
-        reason: "inappropriate",
-        description: "The language used here is not suitable for the platform.",
-        status: "resolved",
-      },
-    ]);
-    console.log("✅ Reports seeded successfully!");
-  } catch (error) {
-    console.error("SEED REPORTS ERROR:", error.message);
-  }
-};
+const COMMUNITY_REPORT_STATUSES = ["pending", "resolved", "rejected", "dismissed"];
 
 export const getAllEnrollments = async (req, res) => {
   try {
@@ -58,19 +17,44 @@ export const getAllEnrollments = async (req, res) => {
       let totalEnrollments = 0,
         totalRevenue = 0,
         activeUsersSet = new Set();
-      const now = new Date(),
-        activeThresholdDays = 7;
+
+      const now = new Date();
+      const activeThresholdDays = 7;
+      const activeThresholdMs = activeThresholdDays * 24 * 60 * 60 * 1000;
+
+      const isRecentActivity = (value) => {
+        if (!value) return false;
+
+        const activityTime = new Date(value).getTime();
+
+        return (
+          Number.isFinite(activityTime) &&
+          activityTime >= now.getTime() - activeThresholdMs &&
+          activityTime <= now.getTime()
+        );
+      };
+
       users.forEach((u) => {
         (u.purchasedCourses || []).forEach((c) => {
           totalEnrollments++;
           totalRevenue += coursePriceMap[c.courseId] || 0;
-          if (
-            c.progress?.lastWatched &&
-            (now - new Date(c.progress.lastWatched)) / (1000 * 60 * 60 * 24) <= activeThresholdDays
-          )
-            activeUsersSet.add(u.id);
+
+          if (!activeUsersSet.has(u.id)) {
+            const lessonData = c.progress?.lessonData || {};
+
+            const hasRecentCourseActivity = isRecentActivity(c.progress?.lastWatched);
+
+            const hasRecentLessonActivity = Object.values(lessonData).some((lesson) =>
+              isRecentActivity(lesson?.watchHistory?.lastWatched),
+            );
+
+            if (hasRecentCourseActivity || hasRecentLessonActivity) {
+              activeUsersSet.add(u.id);
+            }
+          }
         });
       });
+
       return res.json({
         success: true,
         data: {
@@ -185,10 +169,18 @@ export const getAllPayments = async (req, res) => {
 
 export const getAllReports = async (req, res) => {
   try {
-    await ensureReportSeed();
-    const reports = await Report.findAll({
+    const parsed = parseReportQuery(req.query, COMMUNITY_REPORT_STATUSES);
+    if (!parsed.ok) {
+      return res.status(400).json({
+        success: false,
+        message: parsed.message,
+      });
+    }
+
+    const { count, rows } = await Report.findAndCountAll({
+      where: parsed.where,
       include: [
-        { model: User, as: "reporter", attributes: ["id", "name", "email"] },
+        { model: User, as: "reporter", attributes: ["id", "name"] },
         {
           model: CommunityPost,
           as: "post",
@@ -196,9 +188,24 @@ export const getAllReports = async (req, res) => {
           include: [{ model: User, as: "author", attributes: ["id", "name"] }],
         },
       ],
-      order: [["createdAt", "DESC"]],
+      order: [
+        ["createdAt", "DESC"],
+        ["id", "DESC"],
+      ],
+      limit: parsed.limit,
+      offset: parsed.offset,
+      distinct: true,
     });
-    res.json({ success: true, data: reports });
+
+    res.json({
+      success: true,
+      data: rows,
+      pagination: buildPaginationMeta({
+        page: parsed.page,
+        limit: parsed.limit,
+        total: count,
+      }),
+    });
   } catch (error) {
     return sendServerError(req, res, error, "dataController.getAllReports");
   }

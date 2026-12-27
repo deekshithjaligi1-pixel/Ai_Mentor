@@ -10,16 +10,22 @@ export const adminPasswordSchema = z
     message: "Password must contain at least one special character",
   });
 
+// Shared email validation rule
+export const adminEmailSchema = z
+  .string()
+  .trim()
+  .email({ message: "Invalid email address format" });
+
 // The Bouncer rules for Login
 export const adminLoginSchema = z.object({
-  email: z.string().email({ message: "Invalid email address format" }),
+  email: adminEmailSchema,
   password: z.string().min(1, { message: "Password is required" }),
 });
 
 // The Bouncer rules for Registration
 export const adminRegisterSchema = z.object({
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
-  email: z.string().email({ message: "Invalid email address format" }),
+  email: adminEmailSchema,
   password: adminPasswordSchema,
 });
 

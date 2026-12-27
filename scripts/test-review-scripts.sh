@@ -191,7 +191,7 @@ run_smoke ""
 expect_exit "smoke: all healthy" 0 "$RC"
 expect_has  "smoke: all healthy says ALL GREEN" "$OUT" "ALL GREEN"
 
-run_smoke "http://backend.test/=000"
+run_smoke "http://backend.test/health/ready=000"
 expect_exit "smoke: service down" 1 "$RC"
 expect_has  "smoke: service down is reported" "$OUT" "is DOWN"
 
@@ -218,7 +218,7 @@ check_codes "$TRAVERSAL" "traversal redirect/odd status" 2 100 301 302 405 422 0
 run_smoke "http://backend.test/api/courses=500" --quick
 expect_exit "smoke --quick: skips API checks, services up" 0 "$RC"
 expect_has  "smoke --quick: says API checks were not run" "$OUT" "API checks were not run"
-run_smoke "http://admin.test/health=503" --quick
+run_smoke "http://admin.test/health/ready=503" --quick
 expect_exit "smoke --quick: warning" 2 "$RC"
 run_smoke "http://front.test/=000" --quick
 expect_exit "smoke --quick: service down" 1 "$RC"

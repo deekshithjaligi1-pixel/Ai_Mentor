@@ -1,17 +1,11 @@
-import React, { useEffect } from "react";
-import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import React from "react";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 const ProtectedRoute = () => {
   const { isAuthenticated, user } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    if (isAuthenticated && user?.isProfileComplete && location.pathname === "/complete-profile") {
-      navigate("/dashboard", { replace: true });
-    }
-  }, [isAuthenticated, user?.isProfileComplete, location.pathname, navigate]);
+  // The profile page owns the transition from profile setup to onboarding.
 
   // ❌ Not logged in
   if (!isAuthenticated) {

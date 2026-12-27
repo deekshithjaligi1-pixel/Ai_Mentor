@@ -29,9 +29,11 @@ import {
   Scale,
 } from "lucide-react";
 import FloatingAssistant from "../components/common/FloatingAssistant";
+import Modal from "../components/common/Modal";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import DiscussionSidebar from "../components/discussions/DiscussionSidebar";
 import { getErrorMessage } from "../lib/errorHandling.js";
+import { Helmet } from "react-helmet-async";
 
 const COURSE_ARTWORK = {
   "React Fundamentals": "/AI_Tutor_New_UI/Dashboard/react_fundamentals.png",
@@ -173,8 +175,36 @@ const DiscussionsPage = () => {
   const [globalPage, setGlobalPage] = useState(1);
   const [globalTotalPages, setGlobalTotalPages] = useState(1);
   const [globalCategoryFilter, setGlobalCategoryFilter] = useState("All Categories");
-  const [globalContent, setGlobalContent] = useState("");
-  const [globalCategory, setGlobalCategory] = useState("");
+
+  const [globalDraft] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("ai-mentor:global-discussion-draft") || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  const [globalContent, setGlobalContent] = useState(() => globalDraft.content || "");
+  const [globalCategory, setGlobalCategory] = useState(() => globalDraft.category || "");
+  const [globalTitle, setGlobalTitle] = useState(() => globalDraft.title || "");
+  const [composerMode, setComposerMode] = useState("compose");
+  const [composerErrors, setComposerErrors] = useState({});
+
+  useEffect(() => {
+    const draft = {
+      title: globalTitle,
+      content: globalContent,
+      category: globalCategory,
+    };
+
+    if (!draft.title && !draft.content && !draft.category) {
+      localStorage.removeItem("ai-mentor:global-discussion-draft");
+      return;
+    }
+
+    localStorage.setItem("ai-mentor:global-discussion-draft", JSON.stringify(draft));
+  }, [globalTitle, globalContent, globalCategory]);
+
   const [expandedGlobalPost, setExpandedGlobalPost] = useState(null);
   const [globalReplyText, setGlobalReplyText] = useState("");
 
@@ -908,18 +938,37 @@ const DiscussionsPage = () => {
   // Post in global
   const handleGlobalPost = async (e) => {
     e.preventDefault();
-    if (!globalContent.trim() || !globalCategory) return;
+
+    const errors = {};
+
+    if (!globalTitle.trim()) errors.title = "Please enter a discussion title.";
+    if (!globalContent.trim()) errors.content = "Please enter your discussion message.";
+    if (!globalCategory) errors.category = "Please select a category.";
+    if (globalTitle.trim().length > 120) errors.title = "Title must be 120 characters or fewer.";
+    if (globalContent.trim().length > 1000)
+      errors.content = "Message must be 1000 characters or fewer.";
+
+    setComposerErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
     try {
+      const formattedContent = `${globalTitle.trim()}\n\n${globalContent.trim()}`;
+
       const newPost = await createPost({
         type: "global",
         category: globalCategory,
-        content: globalContent,
+        content: formattedContent,
       });
+
       setGlobalPosts((prev) => [newPost, ...prev]);
+      setGlobalTitle("");
       setGlobalContent("");
       setGlobalCategory("");
+      setComposerErrors({});
+      setComposerMode("compose");
+      localStorage.removeItem("ai-mentor:global-discussion-draft");
     } catch {
-      /* ignore */
+      showInfoModal("Your discussion could not be published. Please try again.");
     }
   };
 
@@ -928,6 +977,9 @@ const DiscussionsPage = () => {
 
   return (
     <>
+      <Helmet>
+        <title>Discussions | UptoSkills</title>
+      </Helmet>
       <section className="border-b border-border bg-card">
         <div className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
@@ -1960,15 +2012,84 @@ const DiscussionsPage = () => {
                       isGoogle={user?.isGoogleUser}
                       googleId={user?.googleId}
                     />
-                    <textarea
-                      value={globalContent}
-                      onChange={(e) => {
-                        if (e.target.value.length <= 1000) setGlobalContent(e.target.value);
-                      }}
-                      placeholder={t("discussions.post_placeholder")}
-                      rows={2}
-                      className="min-h-[88px] flex-1 px-3 sm:px-4 py-2 sm:py-3 bg-input border border-border rounded-lg text-xs sm:text-sm text-main placeholder-muted focus:outline-none focus:ring-2 focus:ring-[#3867D6] resize-none"
-                    />
+
+                    <div className="flex-1 space-y-3">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setComposerMode("compose")}
+                          className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                            composerMode === "compose"
+                              ? "bg-[#3867D6] text-white"
+                              : "bg-canvas text-muted"
+                          }`}
+                        >
+                          Compose
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setComposerMode("preview")}
+                          className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                            composerMode === "preview"
+                              ? "bg-[#3867D6] text-white"
+                              : "bg-canvas text-muted"
+                          }`}
+                        >
+                          Preview
+                        </button>
+                      </div>
+
+                      <div className={composerMode === "compose" ? "space-y-3" : "hidden"}>
+                        <div>
+                          <input
+                            type="text"
+                            value={globalTitle}
+                            onChange={(e) => setGlobalTitle(e.target.value)}
+                            maxLength={120}
+                            placeholder="Discussion title (required)"
+                            className="w-full rounded-lg border border-border bg-input px-4 py-3 text-sm text-main focus:outline-none focus:ring-2 focus:ring-[#3867D6]"
+                            aria-invalid={!!composerErrors.title}
+                          />
+                          {composerErrors.title && (
+                            <p className="mt-1 text-xs text-red-500">{composerErrors.title}</p>
+                          )}
+                          <p className="mt-1 text-right text-xs text-muted">
+                            {globalTitle.length}/120
+                          </p>
+                        </div>
+
+                        <div>
+                          <textarea
+                            value={globalContent}
+                            onChange={(e) => setGlobalContent(e.target.value)}
+                            maxLength={1000}
+                            placeholder="Write your discussion message..."
+                            rows={5}
+                            className="min-h-[120px] w-full resize-y rounded-lg border border-border bg-input px-4 py-3 text-sm text-main focus:outline-none focus:ring-2 focus:ring-[#3867D6]"
+                            aria-invalid={!!composerErrors.content}
+                          />
+                          {composerErrors.content && (
+                            <p className="mt-1 text-xs text-red-500">{composerErrors.content}</p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className={
+                          composerMode === "preview"
+                            ? "min-h-[150px] rounded-lg border border-border bg-canvas p-4"
+                            : "hidden"
+                        }
+                      >
+                        <h3 className="mb-3 text-lg font-bold text-main">
+                          {globalTitle || "Your discussion title"}
+                        </h3>
+                        <p className="whitespace-pre-wrap text-sm text-muted">
+                          {globalContent || "Your discussion message will appear here."}
+                        </p>
+                      </div>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between mt-3 flex-wrap gap-3">
                     <div className="flex items-center gap-3">
@@ -2039,6 +2160,10 @@ const DiscussionsPage = () => {
                           </div>
                         )}
                       </div>
+                      {composerErrors.category && (
+                        <p className="text-xs text-red-500">{composerErrors.category}</p>
+                      )}
+
                       <span
                         className={`text-sm ${
                           globalContent.length > 900 ? "text-red-400" : "text-muted"
@@ -2047,9 +2172,34 @@ const DiscussionsPage = () => {
                         {globalContent.length}/1000
                       </span>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!globalTitle.trim() && !globalContent.trim() && !globalCategory) {
+                          return;
+                        }
+
+                        showConfirmModal(
+                          "Are you sure you want to discard this draft? This action cannot be undone.",
+                          () => {
+                            setGlobalTitle("");
+                            setGlobalContent("");
+                            setGlobalCategory("");
+                            setComposerErrors({});
+                            setComposerMode("compose");
+                            localStorage.removeItem("ai-mentor:global-discussion-draft");
+                          },
+                          "Discard Draft",
+                          "Discard",
+                        );
+                      }}
+                      className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-canvas"
+                    >
+                      Discard Draft
+                    </button>
                     <button
                       type="submit"
-                      disabled={!globalContent.trim() || !globalCategory}
                       className="px-6 py-2.5 bg-[#3867D6] text-white font-semibold rounded-lg hover:bg-[#315BC0] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Send className="w-4 h-4" />
@@ -2409,7 +2559,7 @@ const DiscussionsPage = () => {
                             </div>
                           ) : (
                             <p
-                              className={`text-sm text-muted mb-4 ${
+                              className={`text-sm text-muted mb-4 whitespace-pre-wrap ${
                                 expandedGlobalPost === post.id ? "" : "line-clamp-2"
                               }`}
                             >
@@ -2767,10 +2917,17 @@ const DiscussionsPage = () => {
 
       {/* Popup Modal */}
       {popupModal.open && (
-        <div className="fixed inset-0 z-160 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 ui-overlay-motion">
+        <Modal
+          open
+          onClose={closePopupModal}
+          labelledBy="discussion-notice-title"
+          className="fixed inset-0 z-160 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 ui-overlay-motion"
+        >
           <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-xs sm:max-w-sm md:max-w-md">
             <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-              <h3 className="font-bold text-main text-base">{popupModal.title || "Notice"}</h3>
+              <h3 id="discussion-notice-title" className="font-bold text-main text-base">
+                {popupModal.title || "Notice"}
+              </h3>
               <button
                 onClick={closePopupModal}
                 className="text-muted hover:text-main transition-colors"
@@ -2805,14 +2962,24 @@ const DiscussionsPage = () => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
       {reportModal.open && (
-        <div className="fixed inset-0 z-150 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ui-overlay-motion">
+        <Modal
+          open
+          onClose={() => {
+            setReportModal({ open: false, postId: null, replyId: null });
+            setReportDescription("");
+          }}
+          labelledBy="discussion-report-title"
+          className="fixed inset-0 z-150 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ui-overlay-motion"
+        >
           <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-md">
             {/* Header */}
             <div className="px-5 pt-5 pb-1">
-              <h3 className="font-bold text-main text-lg">Report Content</h3>
+              <h3 id="discussion-report-title" className="font-bold text-main text-lg">
+                Report Content
+              </h3>
               <p className="text-muted text-sm mt-1">
                 Help us maintain a safe community. Please provide a reason for reporting.
               </p>
@@ -2822,6 +2989,7 @@ const DiscussionsPage = () => {
 
             <div className="px-5 py-4">
               <textarea
+                aria-label="Reason for reporting"
                 value={reportDescription}
                 onChange={(e) => setReportDescription(e.target.value)}
                 placeholder="Describe the issue (spam, harassment, inappropriate content, etc.)"
@@ -2857,17 +3025,25 @@ const DiscussionsPage = () => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {reportSuccess && (
-        <div className="fixed inset-0 z-150 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ui-overlay-motion">
+        <Modal
+          open
+          onClose={() => setReportSuccess(false)}
+          labelledBy="discussion-report-success-title"
+          className="fixed inset-0 z-150 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ui-overlay-motion"
+        >
           <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-sm">
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-              <h3 className="font-bold text-main text-base">Report</h3>
+              <h3 id="discussion-report-success-title" className="font-bold text-main text-base">
+                Report
+              </h3>
               <button
                 onClick={() => setReportSuccess(false)}
+                aria-label="Close report confirmation"
                 className="text-muted hover:text-main transition-colors"
               >
                 <X className="w-4 h-4" />
@@ -2916,11 +3092,16 @@ const DiscussionsPage = () => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {reportAlreadyExists && (
-        <div className="fixed inset-0 z-150 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ui-overlay-motion">
+        <Modal
+          open
+          onClose={() => setReportAlreadyExists(false)}
+          labelledBy="discussion-already-reported-title"
+          className="fixed inset-0 z-150 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ui-overlay-motion"
+        >
           <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-sm">
             <div className="px-5 py-6 text-center space-y-3">
               <div className="flex justify-center">
@@ -2928,7 +3109,9 @@ const DiscussionsPage = () => {
                   <AlertTriangle className="w-7 h-7 text-yellow-500" />
                 </div>
               </div>
-              <h4 className="text-base font-bold text-main">Already Reported</h4>
+              <h4 id="discussion-already-reported-title" className="text-base font-bold text-main">
+                Already Reported
+              </h4>
               <p className="text-sm text-muted">
                 You have already reported this content. Our team will review it shortly.
               </p>
@@ -2942,7 +3125,7 @@ const DiscussionsPage = () => {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   );

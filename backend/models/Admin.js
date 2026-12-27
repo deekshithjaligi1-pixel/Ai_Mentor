@@ -28,9 +28,15 @@ Admin.init(
       allowNull: false,
     },
     role: {
-      type: DataTypes.ENUM("superAdmin", "admin"),
+      type: DataTypes.ENUM("superadmin", "superAdmin", "admin"),
+      // Keep the role spelling expected by this API, including for legacy rows.
+      get() {
+        const role = this.getDataValue("role");
+        return role === "superadmin" ? "superAdmin" : role;
+      },
       defaultValue: "admin",
     },
+    passwordChangedAt: { type: DataTypes.DATE, allowNull: true },
     status: {
       type: DataTypes.ENUM("active", "on-hold"),
       defaultValue: "active",

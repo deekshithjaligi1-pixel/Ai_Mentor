@@ -187,6 +187,7 @@ export const pollAIVideoStatus = async ({
   pollIntervalMs = AI_GENERATION_POLL_INTERVAL_MS,
   waitForNextPoll = wait,
   signal,
+  onProgress,
 }) => {
   if (typeof jobId !== "string" || !jobId.trim())
     throw new AIGenerationError("invalid_response", "The AI service returned no job ID.", {
@@ -235,6 +236,13 @@ export const pollAIVideoStatus = async ({
               "The AI service returned an invalid generation status.",
               { retryable: true },
             );
+          if (["queued", "processing"].includes(data.status)) {
+            onProgress?.({
+              status: data.status,
+              stage: data.stage || null,
+            });
+          }
+
           if (data.status === "ready") {
             const videoUrl = data.cloudinary_url || data.local_video_url || data.videoUrl;
             if (!isVideoUrl(videoUrl))
