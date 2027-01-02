@@ -6,6 +6,7 @@ from backend.utils.subtitles import (
     chunk_script,
     get_audio_duration,
     run_ffprobe,
+    _escape_vtt_text,
     _fmt,
     _write_subtitle_pair,
 )
@@ -25,8 +26,10 @@ def write_subtitles(
     srt_path = out_base + ".srt"
 
     vtt_content = "WEBVTT\n\n" + "".join(
-        f"{_fmt(start, '.')} --> {_fmt(end, '.')}\n{text}\n\n" for start, end, text in cues
+        f"{_fmt(start, '.')} --> {_fmt(end, '.')}\n{_escape_vtt_text(text)}\n\n"
+        for start, end, text in cues
     )
+
     srt_content = "".join(
         f"{index}\n{_fmt(start, ',')} --> {_fmt(end, ',')}\n{text}\n\n"
         for index, (start, end, text) in enumerate(cues, 1)

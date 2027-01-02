@@ -100,8 +100,12 @@ test("certificate template safely handles long course titles", async () => {
 test("educational language and course questions are not navigation requests", () => {
   for (const message of [
     "Explain programming languages",
+    "What programming language should I learn first?",
     "What is a crash course?",
+    "What courses should I take to learn Python?",
+    "What is a learning goal?",
     "Explain community detection",
+    "Explain progress tracking",
   ]) {
     assert.deepEqual(detectIntent(message), { type: "ai" });
     assert.equal(detectNavigation(message), null);

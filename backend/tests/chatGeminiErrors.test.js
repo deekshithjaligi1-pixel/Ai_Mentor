@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 process.env.NODE_ENV = "test";
 process.env.AI_SERVICE_URL = "http://127.0.0.1:8000";
 process.env.AI_SERVICE_KEY = "fake-test-service-key";
+process.env.CHAT_TIMEOUT_MS = "100";
 
 const { default: User } = await import("../models/User.js");
 const { default: Preference } = await import("../models/Preference.js");
@@ -100,13 +101,13 @@ test("chat returns the AI service reply and validated route on success", async (
 });
 
 const failures = [
-  ["429", 429, "rate_limited"],
-  ["500", 500, "unavailable"],
-  ["503", 503, "unavailable"],
-  ["401", 401, "generic"],
+  ["429", 429],
+  ["500", 500],
+  ["503", 503],
+  ["401", 401],
 ];
 
-for (const [label, status, category] of failures) {
+for (const [label, status] of failures) {
   test(`chat returns a translatable error category on AI service ${label}`, async () => {
     stubAIService(status, {
       detail: SECRET,
@@ -114,10 +115,11 @@ for (const [label, status, category] of failures) {
 
     const { statusCode, body } = await chat();
 
-    assert.equal(statusCode, 200);
-    assert.equal(body.error, category);
-    assert.equal(body.route, null);
-    assert.equal(body.reply, undefined);
+    assert.equal(statusCode, 503);
+    assert.deepEqual(body, {
+      success: false,
+      code: "AI_PROVIDER_UNAVAILABLE",
+    });
     assert.ok(!JSON.stringify(body).includes(SECRET));
   });
 }
@@ -129,9 +131,37 @@ test("chat returns a translatable error category on AI service network failure",
 
   const { statusCode, body } = await chat();
 
-  assert.equal(statusCode, 200);
-  assert.equal(body.error, "network");
-  assert.equal(body.reply, undefined);
+  assert.equal(statusCode, 503);
+  assert.deepEqual(body, {
+    success: false,
+    code: "AI_PROVIDER_UNAVAILABLE",
+  });
+});
+
+test("chat aborts a hung AI provider request within the configured timeout", async () => {
+  globalThis.fetch = async (_url, options) =>
+    new Promise((_, reject) => {
+      // AbortSignal.timeout() uses an unref'd timer in Node.js; keep the event loop alive until abort fires.
+      const keepAlive = setTimeout(() => {}, 2000);
+      options.signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(keepAlive);
+          reject(options.signal.reason);
+        },
+        { once: true },
+      );
+    });
+
+  const started = Date.now();
+  const { statusCode, body } = await chat();
+
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(statusCode, 503);
+  assert.deepEqual(body, {
+    success: false,
+    code: "AI_PROVIDER_UNAVAILABLE",
+  });
 });
 
 test("chat handles malformed AI service responses safely", async () => {
@@ -143,10 +173,11 @@ test("chat handles malformed AI service responses safely", async () => {
 
   const { statusCode, body } = await chat();
 
-  assert.equal(statusCode, 200);
-  assert.equal(body.error, "malformed_response");
-  assert.equal(body.route, null);
-  assert.equal(body.reply, undefined);
+  assert.equal(statusCode, 503);
+  assert.deepEqual(body, {
+    success: false,
+    code: "AI_PROVIDER_UNAVAILABLE",
+  });
   assert.ok(!JSON.stringify(body).includes(SECRET));
 });
 
@@ -161,11 +192,12 @@ test("AI refusals keep the scope flag and only return a localization key", async
   });
 });
 
-test("configured client credentials authenticate the assistant without forwarding a learner token", async (t) => {
+test("configured client credentials and audience authenticate the assistant without forwarding a learner token", async (t) => {
   const env = {
     OAUTH_TOKEN_URL: "https://issuer.test/token",
     OAUTH_CLIENT_ID: "client",
     OAUTH_CLIENT_SECRET: "test-only",
+    OAUTH_AUDIENCE: "https://ai-mentor-api.test",
   };
   for (const [key, value] of Object.entries(env)) {
     const previous = process.env[key];
@@ -177,8 +209,10 @@ test("configured client credentials authenticate the assistant without forwardin
   }
   let seen = false;
   globalThis.fetch = async (url, options) => {
-    if (url === env.OAUTH_TOKEN_URL)
+    if (url === env.OAUTH_TOKEN_URL) {
+      assert.equal(new URLSearchParams(options.body).get("audience"), env.OAUTH_AUDIENCE);
       return Response.json({ access_token: "test-service-token", expires_in: 30 });
+    }
     assert.equal(options.headers.Authorization, "Bearer test-service-token");
     assert.equal(options.headers["x-service-key"], "fake-test-service-key");
     seen = true;

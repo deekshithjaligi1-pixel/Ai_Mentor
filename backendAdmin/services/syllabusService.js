@@ -1,6 +1,7 @@
 import { Course, Module, Lesson } from "../models/index.js";
 import { sequelize } from "../config/db.js";
 import { getAIServiceHeaders } from "../../shared/server/ai-client.mjs";
+import { readEvents } from "../../shared/sse.mjs";
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_MODULES = 12;
@@ -100,6 +101,7 @@ export const requestSyllabus = async (
     timeoutMs = Number(process.env.SYLLABUS_SERVICE_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS,
     signal,
     shutdownSignal,
+    onProgress,
   } = {},
 ) => {
   if (!serviceUrl || !String(serviceUrl).trim()) {
@@ -138,7 +140,11 @@ export const requestSyllabus = async (
       `${String(serviceUrl).replace(/\/+$/, "")}/generate-syllabus`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...headers },
+        headers: {
+          "Content-Type": "application/json",
+          ...headers,
+          ...(onProgress ? { Accept: "text/event-stream" } : {}),
+        },
         body: JSON.stringify({
           course_title: course.title,
           category: course.category,
@@ -159,8 +165,21 @@ export const requestSyllabus = async (
 
     let payload;
     try {
-      payload = await response.json();
-    } catch {
+      if (response.headers?.get("content-type")?.includes("text/event-stream")) {
+        for await (const { name, data } of readEvents(response.body)) {
+          if (name === "delta" || name === "reset") onProgress?.(name, data);
+          if (name === "error") throw new SyllabusServiceError("PROVIDER_UNAVAILABLE", 503, true);
+          if (name === "done") {
+            payload = data.data;
+            break;
+          }
+        }
+        if (!payload) throw invalidResponse();
+      } else {
+        payload = await response.json();
+      }
+    } catch (error) {
+      if (error instanceof SyllabusServiceError || controller.signal.aborted) throw error;
       throw invalidResponse();
     }
     if (payload?.error) throw invalidResponse();

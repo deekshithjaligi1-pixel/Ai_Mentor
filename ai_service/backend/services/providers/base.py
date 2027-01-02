@@ -8,6 +8,7 @@ from typing import Any
 
 from backend.schemas.lessons import (
     ExplainCodeRequest,
+    ExplainCodeResponse,
     Flashcard,
     FlashcardRequest,
     LessonRequest,
@@ -100,6 +101,39 @@ def extract_json(text: str) -> Any:
     raise json.JSONDecodeError("No valid JSON found in response", cleaned, 0)
 
 
+def syllabus_prompt(data: SyllabusRequest):
+    system_instruction = dedent(f"""
+        {UNTRUSTED_INPUT_INSTRUCTION}
+
+        Create a highly structured course syllabus for the course title and category
+        provided in the JSON data. Respond with ONLY a valid JSON object, without
+        markdown or code fences, using this structure:
+        {{
+          "modules": [
+            {{
+              "title": "Module 1: Introduction",
+              "lessons": [
+                {{
+                  "title": "Lesson 1: Basics",
+                  "duration": "5 mins",
+                  "type": "video"
+                }}
+              ]
+            }}
+          ]
+        }}
+
+        Create exactly 3 modules, each with exactly 2 lessons. All lesson types
+        must be "video".
+        """).strip()
+    user_data = {
+        "course_title": data.course_title,
+        "category": data.category or "General Education",
+    }
+
+    return system_instruction, user_data
+
+
 class BaseAIProvider(ABC):
     """Abstract base class for AI model providers.
 
@@ -171,6 +205,32 @@ class BaseAIProvider(ABC):
             )
             raise
 
+    def _complete_strict_json(
+        self,
+        system_instruction: str,
+        user_data: dict[str, Any],
+        *,
+        label: str,
+        response_schema: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        text = self._complete_text(
+            system_instruction,
+            user_data,
+            json_mode=True,
+            response_schema=response_schema,
+            **kwargs,
+        )
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as json_error:
+            log_event(
+                "ERROR",
+                f"{self.provider_name} returned invalid {label} JSON",
+                error=short_error(json_error),
+            )
+            raise
+
     # -------------------------------------------------------- template methods
 
     def generate_lesson_script(self, data: LessonRequest) -> tuple[str, str, str]:
@@ -202,42 +262,14 @@ class BaseAIProvider(ABC):
 
     def generate_syllabus(self, data: SyllabusRequest) -> dict[str, Any]:
         """Generate structured course syllabus."""
-        system_instruction = dedent(f"""
-            {UNTRUSTED_INPUT_INSTRUCTION}
-
-            Create a highly structured course syllabus for the course title and category
-            provided in the JSON data. Respond with ONLY a valid JSON object, without
-            markdown or code fences, using this structure:
-            {{
-              "modules": [
-                {{
-                  "title": "Module 1: Introduction",
-                  "lessons": [
-                    {{
-                      "title": "Lesson 1: Basics",
-                      "duration": "5 mins",
-                      "type": "video"
-                    }}
-                  ]
-                }}
-              ]
-            }}
-
-            Create exactly 3 modules, each with exactly 2 lessons. All lesson types
-            must be "video".
-            """).strip()
-        user_data = {
-            "course_title": data.course_title,
-            "category": data.category or "General Education",
-        }
-
+        system_instruction, user_data = syllabus_prompt(data)
         log_event("RUN", f"Generating syllabus with {self.provider_name}")
-        syllabus_data = self._complete_json(
+        syllabus_data = self._complete_strict_json(
             system_instruction,
             user_data,
             label="syllabus",
+            response_schema=SyllabusResponse,
             max_tokens=1000,
-            json_mode=True,
         )
         validated_syllabus = SyllabusResponse.model_validate(syllabus_data)
         return validated_syllabus.model_dump()
@@ -272,10 +304,11 @@ class BaseAIProvider(ABC):
         user_data = {"lesson": data.lesson}
 
         log_event("RUN", f"Trying {self.provider_name} for quiz")
-        quiz_data = self._complete_json(
+        quiz_data = self._complete_strict_json(
             system_instruction,
             user_data,
             label="quiz",
+            response_schema=QuizResponse,
             max_tokens=2000,
         )
         validated_quiz = QuizResponse.model_validate(quiz_data)
@@ -384,7 +417,4 @@ class BaseAIProvider(ABC):
             temperature=0.2,
             max_tokens=4000,
         )
-        if not isinstance(result, dict) or not EXPLAIN_CODE_REQUIRED_KEYS.issubset(result):
-            raise ValueError("AI response is missing required fields.")
-
-        return result
+        return ExplainCodeResponse.model_validate(result).model_dump()

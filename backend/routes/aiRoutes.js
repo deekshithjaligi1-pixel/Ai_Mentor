@@ -17,12 +17,31 @@ dotenv.config();
 
 const log = buildLogger("AI");
 const router = express.Router();
-export function videoKey({ courseId, lessonId, celebrity, voice_id, speech_rate, speech_pitch }) {
-  const voice = [voice_id || null, speech_rate || "+0%", speech_pitch || "+0Hz"];
-  const voiceKey =
-    voice[0] || voice[1] !== "+0%" || voice[2] !== "+0Hz"
-      ? createHash("sha256").update(JSON.stringify(voice)).digest("hex")
-      : "";
+export function videoKey({
+  courseId,
+  lessonId,
+  celebrity,
+  language,
+  voice_id,
+  speech_rate,
+  speech_pitch,
+}) {
+  const normalizedLanguage =
+    typeof language === "string" && language.trim() ? language.trim() : "English";
+  const voice = [
+    voice_id || null,
+    speech_rate || "+0%",
+    speech_pitch || "+0Hz",
+    normalizedLanguage,
+  ];
+  const isNonDefault =
+    Boolean(voice[0]) ||
+    voice[1] !== "+0%" ||
+    voice[2] !== "+0Hz" ||
+    normalizedLanguage.toLowerCase() !== "english";
+  const voiceKey = isNonDefault
+    ? createHash("sha256").update(JSON.stringify(voice)).digest("hex")
+    : "";
   return {
     courseId: Number(courseId),
     lessonId: Number(lessonId),
@@ -32,7 +51,7 @@ export function videoKey({ courseId, lessonId, celebrity, voice_id, speech_rate,
 }
 export const localVideoUrl = (video) => `/api/ai/video/${video.courseId}/${video.id}.mp4`;
 
-export const tryServeCompletedVideo = async (aiVideo, res) => {
+export const tryServeCompletedVideo = async (aiVideo, res, req = null) => {
   if (!aiVideo) return false;
 
   // Return a valid completed Cloudinary cache immediately.
@@ -67,7 +86,7 @@ export const tryServeCompletedVideo = async (aiVideo, res) => {
       try {
         const check = await fetch(
           `${process.env.AI_SERVICE_URL}/video-stream/${encodeURIComponent(filename)}`,
-          { method: "HEAD", headers: await getAIServiceHeaders() },
+          { method: "HEAD", headers: await getAIServiceHeaders(undefined, req?.id) },
         );
 
         if (check.ok) {
@@ -93,7 +112,7 @@ export const tryServeExistingVideo = async (aiVideo, res, req = null) => {
   if (!aiVideo) return false;
 
   // Serve completed video to any authorized learner
-  if (await tryServeCompletedVideo(aiVideo, res)) {
+  if (await tryServeCompletedVideo(aiVideo, res, req)) {
     return true;
   }
 
@@ -141,7 +160,7 @@ export const serveCachedVideo = async (req, res, next) => {
     }
 
     // 1. Shared course-video cache: completed videos are accessible to any enrolled learner
-    if (await tryServeCompletedVideo(aiVideo, res)) {
+    if (await tryServeCompletedVideo(aiVideo, res, req)) {
       return;
     }
 
@@ -176,7 +195,8 @@ router.post(
     let aiVideo;
 
     try {
-      const { courseId, lessonId, celebrity, voice_id, speech_rate, speech_pitch } = req.body;
+      const { courseId, lessonId, celebrity, language, voice_id, speech_rate, speech_pitch } =
+        req.body;
 
       if (!hasCourseEntitlement(req.user, courseId)) {
         return res.status(403).json({
@@ -328,9 +348,11 @@ router.post(
             courseTitle,
             lessonTitle,
             userPreferences,
+            language,
             voice_id,
             speech_rate,
             speech_pitch,
+            requestId: req.id,
           },
           {
             jobId: aiVideo.id,
@@ -394,7 +416,9 @@ router.get("/transcript/:filename", protect, async (req, res) => {
     }
 
     const pythonTranscriptUrl = `${process.env.AI_SERVICE_URL}/transcript/${filename}`;
-    const response = await fetch(pythonTranscriptUrl, { headers: await getAIServiceHeaders() });
+    const response = await fetch(pythonTranscriptUrl, {
+      headers: await getAIServiceHeaders(undefined, req?.id),
+    });
 
     if (!response.ok) {
       return res.status(404).json({
@@ -493,7 +517,7 @@ router.get("/status/:jobId", protect, async (req, res) => {
 
     // Poll Python service using the python jobId
     const response = await fetch(`${process.env.AI_SERVICE_URL}/status/${videoJob.jobId}`, {
-      headers: await getAIServiceHeaders(),
+      headers: await getAIServiceHeaders(undefined, req?.id),
       signal: AbortSignal.timeout(20000),
     });
 
@@ -620,7 +644,7 @@ router.get("/video/:courseId/:filename", protect, async (req, res) => {
     // Python service expects <pythonJobId>.mp4
     const pythonFilename = `${video.jobId}.mp4`;
     const pythonVideoUrl = `${process.env.AI_SERVICE_URL}/video-stream/${encodeURIComponent(pythonFilename)}`;
-    const requestHeaders = { ...(await getAIServiceHeaders()) };
+    const requestHeaders = { ...(await getAIServiceHeaders(undefined, req?.id)) };
     if (req.headers.range) {
       requestHeaders.Range = req.headers.range;
     }
@@ -680,7 +704,7 @@ router.post("/chunk-text", protect, validate(chunkTextSchema), async (req, res) 
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(await getAIServiceHeaders(serviceKey)),
+        ...(await getAIServiceHeaders(serviceKey, req.id)),
       },
       body: JSON.stringify(req.body),
       signal: AbortSignal.timeout(20000),
@@ -708,7 +732,7 @@ router.post("/explain-code", protect, validate(explainCodeSchema), async (req, r
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(await getAIServiceHeaders()),
+        ...(await getAIServiceHeaders(undefined, req?.id)),
       },
       body: JSON.stringify(req.body),
       signal: AbortSignal.timeout(60000),
@@ -738,10 +762,21 @@ router.post("/explain-code", protect, validate(explainCodeSchema), async (req, r
 // ----------------------------------------------------
 router.get("/voices", protect, async (req, res) => {
   try {
-    const response = await fetch(`${process.env.AI_SERVICE_URL}/voices`, {
-      headers: await getAIServiceHeaders(),
-      signal: AbortSignal.timeout(20000),
-    });
+    const params = new URLSearchParams();
+    if (typeof req.query.language === "string" && req.query.language.trim()) {
+      params.set("language", req.query.language.trim());
+    }
+    if (typeof req.query.gender === "string" && req.query.gender.trim()) {
+      params.set("gender", req.query.gender.trim());
+    }
+    const query = params.toString();
+    const response = await fetch(
+      `${process.env.AI_SERVICE_URL}/voices${query ? `?${query}` : ""}`,
+      {
+        headers: await getAIServiceHeaders(undefined, req?.id),
+        signal: AbortSignal.timeout(20000),
+      },
+    );
     if (!response.ok) throw new Error("Failed to fetch voices");
     const data = await response.json();
     res.json(data);

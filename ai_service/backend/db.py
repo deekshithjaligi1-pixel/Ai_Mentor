@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
+from pgvector.psycopg import register_vector
 
 
 @dataclass
@@ -27,6 +28,12 @@ class DatabaseConfig:
 _pool: ConnectionPool | None = None
 _pool_lock = threading.Lock()
 _ca_temp_file: str | None = None
+
+
+def _configure_connection(connection) -> None:
+    """Register PostgreSQL vector types on each pooled connection."""
+
+    register_vector(connection)
 
 
 def _safe_int(env: Mapping[str, str], name: str, default: int) -> int:
@@ -261,6 +268,7 @@ def open_database_pool() -> None:
                 max_size=config.max_size,
                 timeout=config.acquire_timeout,
                 max_idle=config.max_idle,
+                configure=_configure_connection,
                 open=False,
             )
 

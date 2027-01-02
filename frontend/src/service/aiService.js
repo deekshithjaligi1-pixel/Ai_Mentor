@@ -57,6 +57,39 @@ export const getAIVideo = async (payload, { signal, timeoutMs = AI_REQUEST_TIMEO
     throw failure;
   }
 };
+export const getAIVoices = async ({ language, gender, signal } = {}) => {
+  const token = localStorage.getItem("token");
+  const params = new URLSearchParams();
+  if (typeof language === "string" && language.trim()) {
+    params.set("language", language.trim());
+  }
+  if (typeof gender === "string" && gender.trim()) {
+    params.set("gender", gender.trim());
+  }
+  const query = params.toString();
+  const response = await fetch(`/api/ai/voices${query ? `?${query}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to fetch voices (${response.status})`);
+  }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("Server returned invalid JSON for voices");
+  }
+
+  if (!Array.isArray(data?.voices)) {
+    throw new Error("Invalid voice catalogue response");
+  }
+
+  return data.voices;
+};
+
 export const explainCode = async (payload) => {
   const token = localStorage.getItem("token");
 

@@ -33,6 +33,7 @@ export default defineConfig([
       ...js.configs.recommended.rules,
       ...reactHooks.configs.recommended.rules,
       ...reactRefresh.configs.vite.rules,
+      "no-console": ["warn", { allow: ["warn", "error"] }],
       "no-unused-vars": ["warn", { varsIgnorePattern: "^[A-Z_]" }],
       "react-refresh/only-export-components": [
         "warn",
@@ -47,6 +48,12 @@ export default defineConfig([
           ],
         },
       ],
+    },
+  },
+  {
+    files: ["vite.config.js"],
+    rules: {
+      "no-console": "off",
     },
   },
 ]);

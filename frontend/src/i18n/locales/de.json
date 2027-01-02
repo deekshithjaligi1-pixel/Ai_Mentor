@@ -292,7 +292,8 @@
     "from": "Von",
     "to": "Bis",
     "welcome_back_user": "Willkommen zurück, {{name}}!",
-    "analytics_subtitle": "Hier ist Ihr Lernfortschritt und Ihre bevorstehenden Aufgaben",
+    "analytics_subtitle": "Verfolge deinen Fortschritt, analysiere deine Leistung und erreiche weiterhin deine Ziele.",
+    "learner_fallback": "Lernende Person",
     "vs_previous_period": "im Vergleich zum vorherigen Zeitraum",
     "units": {
       "day_one": "{{count}} Tag",

@@ -8,6 +8,7 @@ import FlashcardDeck from "../models/FlashcardDeck.js";
 import Lesson from "../models/Lesson.js";
 import User from "../models/User.js";
 import flashcardRoutes from "../routes/flashcardRoutes.js";
+import requestContext from "../middleware/requestContext.js";
 
 const userId = "00000000-0000-4000-8000-000000000001";
 const courseId = 7;
@@ -20,6 +21,7 @@ test("flashcard routes persist decks and protect mastery by learner", async (t) 
   const originalDeckFindOne = FlashcardDeck.findOne;
   const originalFindOrCreate = FlashcardDeck.findOrCreate;
   const originalFetch = globalThis.fetch;
+  let aiServiceRequestId;
   const originalJwtSecret = process.env.JWT_SECRET;
   const originalAiServiceUrl = process.env.AI_SERVICE_URL;
   const originalAiServiceKey = process.env.AI_SERVICE_KEY;
@@ -54,6 +56,11 @@ test("flashcard routes persist decks and protect mastery by learner", async (t) 
   globalThis.fetch = async (input, options) => {
     if (String(input).startsWith("http://ai-service.test/")) {
       assert.equal(options.method, "POST");
+      aiServiceRequestId = options.headers["X-Request-Id"];
+      assert.match(
+        aiServiceRequestId,
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      );
       return Response.json(cards);
     }
     return originalFetch(input, options);
@@ -61,6 +68,7 @@ test("flashcard routes persist decks and protect mastery by learner", async (t) 
 
   const app = express();
   app.use(express.json());
+  app.use(requestContext);
   app.use("/api/flashcards", flashcardRoutes);
   const server = app.listen(0);
   await once(server, "listening");
@@ -92,6 +100,11 @@ test("flashcard routes persist decks and protect mastery by learner", async (t) 
       const body = await response.json();
 
       assert.equal(response.status, 201);
+      assert.match(
+        response.headers.get("x-request-id"),
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      );
+      assert.equal(aiServiceRequestId, response.headers.get("x-request-id"));
       assert.equal(body.deck.cards.length, 5);
       assert.equal(body.deck.cards[0].mastered, false);
     });

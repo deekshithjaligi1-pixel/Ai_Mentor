@@ -139,6 +139,15 @@ def test_connection_pool_initialization_and_health_check():
     mock_cursor.execute.assert_called_once_with("SELECT 1")
 
 
+def test_configure_connection_registers_pgvector_adapter():
+    mock_connection = MagicMock()
+
+    with patch.object(db, "register_vector") as mock_register_vector:
+        db._configure_connection(mock_connection)
+
+    mock_register_vector.assert_called_once_with(mock_connection)
+
+
 def test_connection_pool_startup_failure_is_sanitized():
     mock_pool = MagicMock()
     mock_pool.open.side_effect = Exception("secret connection details")

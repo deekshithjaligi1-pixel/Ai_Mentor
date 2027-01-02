@@ -63,11 +63,12 @@ export const updateCalendarTask = async (req, res, next) => {
   try {
     const userId = req.user.id;
     const { id } = req.params;
-    const { text, status } = req.body;
+    const { date, text, status } = req.body;
     const task = await CalendarTask.findOne({ where: { id, userId } });
     if (!task) {
       return forwardError(next, res, new NotFoundError("Task not found"));
     }
+    if (date !== undefined) task.date = date;
     if (text !== undefined) task.text = text;
     if (status !== undefined) task.status = status;
     await task.save();

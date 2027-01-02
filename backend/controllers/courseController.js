@@ -102,6 +102,34 @@ const SORT_ORDER_MAP = {
     ["id", "ASC"],
   ],
 };
+const normalizeOrderValue = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return Number.POSITIVE_INFINITY;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) ? num : Number.POSITIVE_INFINITY;
+};
+
+const normalizeTimestamp = (value) => {
+  if (!value) return Number.POSITIVE_INFINITY;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+};
+
+const compareByOrderThenCreatedAtThenId = (a, b) => {
+  const orderDiff = normalizeOrderValue(a?.order) - normalizeOrderValue(b?.order);
+  if (orderDiff !== 0) return orderDiff;
+
+  const timeDiff = normalizeTimestamp(a?.createdAt) - normalizeTimestamp(b?.createdAt);
+  if (timeDiff !== 0) return timeDiff;
+
+  const idA = Number(a?.id);
+  const idB = Number(b?.id);
+  if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+    return idA - idB;
+  }
+  return String(a?.id ?? "").localeCompare(String(b?.id ?? ""));
+};
 
 const normalizeCategoryName = (category) => (category === "Databases" ? "Database" : category);
 
@@ -279,7 +307,10 @@ const getCourses = async (req, res, next) => {
     if (!catalog.isCatalogRequest) {
       const { rows } = await Course.findAndCountAll({
         where: { status: "published" },
-        order: [["createdAt", "ASC"]],
+        order: [
+          ["createdAt", "ASC"],
+          ["id", "ASC"],
+        ],
         limit: catalog.limit,
         offset: catalog.offset,
       });
@@ -478,6 +509,7 @@ const getCourseLearningData = async (req, res, next) => {
       order: [
         ["order", "ASC"],
         ["createdAt", "ASC"],
+        ["id", "ASC"],
       ],
     });
 
@@ -495,6 +527,7 @@ const getCourseLearningData = async (req, res, next) => {
           order: [
             ["order", "ASC"],
             ["createdAt", "ASC"],
+            ["id", "ASC"],
           ],
         });
 
@@ -917,7 +950,7 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
       return forwardError(next, res, new NotFoundError("Course not found"));
     }
 
-    const aiHeaders = await getAIServiceHeaders().catch(() => null);
+    const aiHeaders = await getAIServiceHeaders(undefined, req.id).catch(() => null);
 
     if (!aiHeaders) {
       logServerError(req, dependencyFailure("AI_SERVICE_AUTH_FAILED"), "generateSyllabus.auth");
@@ -1105,13 +1138,42 @@ const getRecommendedCourses = async (req, res) => {
    COURSE WISHLIST
 ========================= */
 
+const parseCourseIdParam = (rawId) => {
+  const trimmed = String(rawId ?? "").trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+const formatWishlistEntry = (entry) => {
+  const linkedCourse = entry.Course ?? entry.course ?? null;
+  if (!linkedCourse || linkedCourse.status !== "published") {
+    return {
+      id: entry.courseId,
+      wishlistId: entry.id,
+      isAvailable: false,
+      unavailable: true,
+      status: "unavailable",
+      savedAt: entry.createdAt ?? null,
+    };
+  }
+
+  return {
+    ...formatCourse(linkedCourse),
+    wishlistId: entry.id,
+    isAvailable: true,
+    unavailable: false,
+    savedAt: entry.createdAt ?? null,
+  };
+};
+
 // ADD COURSE TO WISHLIST
 const addCourseToWishlist = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const courseId = Number(req.params.courseId);
+    const courseId = parseCourseIdParam(req.params.courseId);
 
-    if (!Number.isInteger(courseId) || courseId <= 0) {
+    if (!courseId) {
       return res.status(400).json({
         success: false,
         message: "Invalid course ID",
@@ -1124,16 +1186,30 @@ const addCourseToWishlist = async (req, res, next) => {
       return forwardError(next, res, new NotFoundError("Course not found"));
     }
 
-    const [wishlistEntry, created] = await CourseWishlist.findOrCreate({
-      where: { userId, courseId },
-      defaults: { userId, courseId },
-    });
+    let wishlistEntry;
+    let created = false;
+    try {
+      [wishlistEntry, created] = await CourseWishlist.findOrCreate({
+        where: { userId, courseId },
+        defaults: { userId, courseId },
+      });
+    } catch (err) {
+      if (err?.name === "SequelizeUniqueConstraintError") {
+        wishlistEntry =
+          typeof CourseWishlist.findOne === "function"
+            ? await CourseWishlist.findOne({ where: { userId, courseId } })
+            : null;
+        created = false;
+      } else {
+        throw err;
+      }
+    }
 
     return res.status(created ? 201 : 200).json({
       success: true,
       message: created ? "Course added to wishlist" : "Course already saved",
       isSaved: true,
-      wishlistId: wishlistEntry.id,
+      wishlistId: wishlistEntry?.id ?? null,
     });
   } catch (error) {
     return forwardError(
@@ -1155,23 +1231,24 @@ const addCourseToWishlist = async (req, res, next) => {
 const removeCourseFromWishlist = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const courseId = Number(req.params.courseId);
+    const courseId = parseCourseIdParam(req.params.courseId);
 
-    if (!Number.isInteger(courseId) || courseId <= 0) {
+    if (!courseId) {
       return res.status(400).json({
         success: false,
         message: "Invalid course ID",
       });
     }
 
-    await CourseWishlist.destroy({
+    const deletedCount = await CourseWishlist.destroy({
       where: { userId, courseId },
     });
 
     return res.json({
       success: true,
-      message: "Course removed from wishlist",
+      message: deletedCount > 0 ? "Course removed from wishlist" : "Course not in wishlist",
       isSaved: false,
+      removed: deletedCount > 0,
     });
   } catch (error) {
     return forwardError(
@@ -1193,9 +1270,10 @@ const removeCourseFromWishlist = async (req, res, next) => {
 const getWishlist = async (req, res, next) => {
   try {
     const userId = req.user.id;
+    const query = req.validatedQuery ?? req.query ?? {};
 
-    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
+    const page = getPositiveInt(query.page, 1);
+    const limit = Math.min(getPositiveInt(query.limit, 10), 50);
     const offset = (page - 1) * limit;
 
     const { rows, count } = await CourseWishlist.findAndCountAll({
@@ -1203,17 +1281,20 @@ const getWishlist = async (req, res, next) => {
       include: [
         {
           model: Course,
-          required: true,
-          where: { status: "published" },
+          required: false,
         },
       ],
-      order: [["createdAt", "DESC"]],
+      order: [
+        ["createdAt", "DESC"],
+        ["id", "DESC"],
+      ],
       limit,
       offset,
       distinct: true,
     });
 
-    const courses = rows.map((entry) => formatCourse(entry.Course));
+    const courses = rows.map(formatWishlistEntry);
+    const totalPages = count > 0 ? Math.ceil(count / limit) : 0;
 
     return res.json({
       success: true,
@@ -1222,7 +1303,9 @@ const getWishlist = async (req, res, next) => {
         page,
         limit,
         total: count,
-        totalPages: Math.ceil(count / limit),
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPrevPage: page > 1 && totalPages > 0,
       },
     });
   } catch (error) {
@@ -1262,4 +1345,5 @@ export {
   addCourseToWishlist,
   removeCourseFromWishlist,
   getWishlist,
+  compareByOrderThenCreatedAtThenId,
 };

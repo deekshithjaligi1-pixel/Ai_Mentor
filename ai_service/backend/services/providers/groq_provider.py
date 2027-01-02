@@ -64,6 +64,30 @@ def generate_groq_content(
     return client.chat.completions.create(**request_kwargs)
 
 
+def generate_groq_chat_content(
+    system_instruction: str,
+    contents: list[dict[str, Any]],
+    model: str = GROQ_MODEL,
+    timeout: float = LLM_TIMEOUT_SECONDS,
+):
+    """Generate a chat response with Groq using structured conversation history."""
+    client = get_groq_client()
+    if client is None:
+        raise RuntimeError("Groq client is not configured.")
+
+    messages = [{"role": "system", "content": system_instruction}]
+    for turn in contents:
+        role = "assistant" if turn["role"] == "model" else turn["role"]
+        content = "\n".join(part["text"] for part in turn.get("parts", []))
+        messages.append({"role": role, "content": content})
+
+    return client.chat.completions.create(
+        model=model,
+        messages=messages,
+        timeout=timeout,
+    )
+
+
 class GroqProvider(BaseAIProvider):
     """Fallback AI provider implementation utilizing Groq."""
 

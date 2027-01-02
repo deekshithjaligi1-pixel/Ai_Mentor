@@ -173,7 +173,14 @@ export default function CourseFeedback({
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [expanded, setExpanded] = useState(true);
-
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    currentPage: 1,
+    limit: 10,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPreviousPage: false,
+  });
   const [draftRating, setDraftRating] = useState(0);
   const [draftReview, setDraftReview] = useState("");
 
@@ -183,16 +190,41 @@ export default function CourseFeedback({
     user.purchasedCourses.some((c) => Number(c.courseId) === Number(courseId));
 
   /* ── fetch all reviews ── */
-  const fetchFeedback = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/courses/${courseId}/feedback`);
-      if (res.ok) setData(await res.json());
-    } catch (e) {
-      console.error("fetchFeedback:", e);
-    } finally {
-      setLoading(false);
-    }
-  }, [courseId]);
+  const fetchFeedback = useCallback(
+    async (page = 1) => {
+      try {
+        setLoading(true);
+
+        const res = await fetch(
+          `${API_BASE_URL}/api/courses/${courseId}/feedback?page=${page}&limit=10`,
+        );
+
+        if (!res.ok) {
+          throw new Error("Failed to load course reviews");
+        }
+
+        const json = await res.json();
+
+        setData(json);
+
+        setPagination(
+          json.pagination || {
+            currentPage: page,
+            limit: 10,
+            totalPages: 0,
+            hasNextPage: false,
+            hasPreviousPage: false,
+          },
+        );
+      } catch (e) {
+        console.error("fetchFeedback:", e);
+        toast.error("Unable to load course reviews.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [courseId],
+  );
 
   /* ── fetch user's own review ── */
   const fetchMyFeedback = useCallback(async () => {
@@ -215,9 +247,16 @@ export default function CourseFeedback({
   }, [courseId, user, token]);
 
   useEffect(() => {
-    fetchFeedback();
+    setCurrentPage(1);
+  }, [courseId]);
+
+  useEffect(() => {
+    fetchFeedback(currentPage);
+  }, [fetchFeedback, currentPage]);
+
+  useEffect(() => {
     fetchMyFeedback();
-  }, [fetchFeedback, fetchMyFeedback]);
+  }, [fetchMyFeedback]);
 
   const openEdit = (review) => {
     setDraftRating(review.rating);
@@ -250,7 +289,7 @@ export default function CourseFeedback({
       }
       toast.success(json?.message || "Review submitted!");
       setShowForm(false);
-      await Promise.all([fetchFeedback(), fetchMyFeedback()]);
+      await Promise.all([fetchFeedback(currentPage), fetchMyFeedback()]);
       window.dispatchEvent(new CustomEvent("courseFeedbackUpdated", { detail: { courseId } }));
       if (onSubmitSuccess) onSubmitSuccess();
     } catch (err) {
@@ -260,6 +299,10 @@ export default function CourseFeedback({
     }
   };
 
+  const avg = parseFloat(data?.avgRating || 0);
+  const total = data?.totalReviews || 0;
+  const breakdown = data?.breakdown || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  const reviews = data?.reviews || [];
   const handleDelete = async () => {
     try {
       const res = await fetch(`${API_BASE_URL}/api/courses/${courseId}/feedback`, {
@@ -281,18 +324,17 @@ export default function CourseFeedback({
       setDraftRating(0);
       setDraftReview("");
       setShowForm(false);
-      await fetchFeedback();
+      if (currentPage > 1 && reviews.length === 1) {
+        setCurrentPage((previousPage) => previousPage - 1);
+      } else {
+        await fetchFeedback(currentPage);
+      }
       window.dispatchEvent(new CustomEvent("courseFeedbackUpdated", { detail: { courseId } }));
       if (onDeleteSuccess) onDeleteSuccess();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete"));
     }
   };
-
-  const avg = parseFloat(data?.avgRating || 0);
-  const total = data?.totalReviews || 0;
-  const breakdown = data?.breakdown || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-  const reviews = data?.reviews || [];
 
   if (formOnly) {
     return (
@@ -539,7 +581,6 @@ export default function CourseFeedback({
               Log in and enrol to share your rating and review.
             </div>
           )}
-
           {/* ── Reviews list ── */}
           {loading ? (
             <div className="space-y-3">
@@ -565,11 +606,38 @@ export default function CourseFeedback({
                 <ReviewCard
                   key={review.id}
                   review={review}
-                  isOwn={!!(user && myFeedback && review.id === myFeedback.id)}
+                  isOwn={!!(user && myFeedback && Number(review.id) === Number(myFeedback.id))}
                   onEdit={openEdit}
                   onDelete={handleDelete}
                 />
               ))}
+            </div>
+          )}
+
+          {/* Pagination controls */}
+          {!loading && pagination.totalPages > 1 && (
+            <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((page) => page - 1)}
+                disabled={!pagination.hasPreviousPage}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-medium text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                Previous
+              </button>
+
+              <span className="text-sm text-slate-500 dark:text-slate-400">
+                Page {pagination.currentPage} of {pagination.totalPages}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setCurrentPage((page) => page + 1)}
+                disabled={!pagination.hasNextPage}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-medium text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                Next
+              </button>
             </div>
           )}
         </div>

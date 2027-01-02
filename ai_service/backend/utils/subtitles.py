@@ -334,6 +334,11 @@ def _create_temp_path(destination: str, suffix: str) -> str:
     return path
 
 
+def _escape_vtt_text(text: str) -> str:
+    """Escape literal WebVTT cue text so tags and entities render verbatim."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _write_subtitle_pair(
     vtt_path: str,
     vtt_content: str,
@@ -401,8 +406,10 @@ def write_subtitles(
     srt_path = out_base + ".srt"
 
     vtt_content = "WEBVTT\n\n" + "".join(
-        f"{_fmt(start, '.')} --> {_fmt(end, '.')}\n{text}\n\n" for start, end, text in cues
+        f"{_fmt(start, '.')} --> {_fmt(end, '.')}\n{_escape_vtt_text(text)}\n\n"
+        for start, end, text in cues
     )
+
     srt_content = "".join(
         f"{index}\n{_fmt(start, ',')} --> {_fmt(end, ',')}\n{text}\n\n"
         for index, (start, end, text) in enumerate(cues, 1)

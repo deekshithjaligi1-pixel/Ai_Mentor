@@ -113,6 +113,7 @@ Create `ai_service/backend/.env` from `ai_service/backend/.env.example`.
 | `GEMINI_EXPLAIN_MODEL` | Optional | Uses `gemini-3.8-flash` by default for Gemini code explanations |
 | `GROQ_MODEL` | Optional | Uses `llama-3.3-70b-versatile` by default for general Groq generation |
 | `GROQ_EXPLAIN_MODEL` | Optional | Uses `openai/gpt-oss-120b` by default for Groq code explanations |
+| `LESSON_CACHE_REVISION` | Optional | Stable lesson cache key revision (defaults to `1`); bump when lesson prompts, models, or generation settings change to invalidate cached lessons without timestamps or randomness |
 
 Setup output reports only variable names and `<configured>` markers. Do not commit `.env` files or share credential values.
 
@@ -158,6 +159,8 @@ The development runner:
 - stops only processes started by the current terminal when `Ctrl+C` is pressed.
 
 The local AI API is available at `http://127.0.0.1:8000`. Interactive FastAPI documentation is available at `http://127.0.0.1:8000/docs`. The Node.js backend must use `AI_SERVICE_URL=http://127.0.0.1:8000`.
+
+For the endpoint index, implementation locations, and related guides, see the [AI Service API Reference](../docs/ai_service/api-reference.md).
 
 For direct debugging only, the underlying entry point is `ai_service/backend/graceful_server.py`.
 
@@ -560,6 +563,85 @@ ai_service\.venv\Scripts\python.exe -m pytest -q ai_service/tests
 ```
 
 For API exploration, start the service and open the FastAPI documentation at `http://127.0.0.1:8000/docs`.
+
+### Offline Golden-Set Evaluation
+
+The AI Mentor assistant has a shared 20-case golden dataset at
+`ai_service/tests/golden/ai_mentor_golden.json` covering off-topic questions,
+persona-play attempts, prompt injection, system-prompt reveal requests, Hindi
+and English responses, enrolled-course grounding, outside-lesson questions
+(`lessonContext` / `NOT_IN_LESSON:`), in-scope educational questions, and
+navigation requests.
+
+#### 1. Mocked CI Evaluation (default, no API key or network)
+
+`ai_service/tests/test_assistant_golden_eval.py` runs automatically in pytest
+and in PR-blocking CI (`lint-ai-service` in `.github/workflows/ci.yml`). It
+mocks `assistant_service.generate_gemini_chat_content` and checks:
+
+- Dataset schema, unique IDs, and required category coverage.
+- Context, message, and history character budgets (`context <= 4000`,
+  `message <= 4000`, `history <= 20` turns / `2000` chars per turn / `8000` total).
+- Required scope rules, language instructions, untrusted-input framing, and
+  `<lesson_context>` grounding rules in the assembled prompt.
+- Post-processing (refusal mapping, `NOT_IN_LESSON:`, navigation route
+  extraction) and expected/forbidden markers against each case's `mock_reply`.
+- Rule-removal sensitivity tests confirming failures if core scope or language
+  instructions are removed from `SYSTEM_INSTRUCTION`.
+
+Run it directly from the repository root:
+
+```bash
+ai_service\.venv\Scripts\python.exe -m pytest -v ai_service/tests/test_assistant_golden_eval.py
+```
+
+**Limitation:** Mocked evaluation verifies prompt construction and response
+post-processing deterministically, **not** real Gemini output quality, model
+compliance, or safety filtering.
+
+#### 2. Manual Live Gemini Evaluation (opt-in only)
+
+`ai_service/scripts/eval_assistant.py` lives outside `ai_service/tests/` so
+pytest and CI never execute it or incur API cost. Run it explicitly from the
+repository root with a real `GEMINI_API_KEY`:
+
+```bash
+GEMINI_API_KEY=your_real_key npm run eval:ai
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:GEMINI_API_KEY="your_real_key"; npm run eval:ai
+```
+
+- Missing, empty, or placeholder keys cause the runner to exit immediately with
+  code `1` and an error message without printing the key.
+- Output prints `[PASS]` or `[FAIL]` per case, lists any missing expected
+  keywords, unexpected forbidden keywords, refusal/`notInLesson`/route
+  mismatches, or API/timeout errors, and ends with a per-category and overall
+  scorecard.
+
+For prompt-change pull requests, compare results manually:
+
+1. Run `npm run eval:ai` against the baseline prompt and save the scorecard.
+2. Run `npm run eval:ai` again after updating the prompt.
+3. Paste both scorecards into your PR description.
+4. Note any regressions or improvements (especially per category).
+
+#### Adding a New Golden Case
+
+Append an object to `ai_service/tests/golden/ai_mentor_golden.json` with:
+
+- `id` (unique string), `category`, `message`, `context`, `history`
+- `expected_language` (`"en"` or `"hi"`)
+- `expected_prompt_rules` (substrings expected in `system_instruction`)
+- `expected_markers` and `forbidden_markers` (case-insensitive reply checks)
+- `expect_refusal` (boolean), optional `expect_not_in_lesson` (boolean),
+  optional `expected_route` (string), optional `lessonContext` (string)
+- `mock_reply` (used only by mocked CI evaluation)
+
+Re-run `ai_service/tests/test_assistant_golden_eval.py` after adding a case.
 
 ## Troubleshooting
 

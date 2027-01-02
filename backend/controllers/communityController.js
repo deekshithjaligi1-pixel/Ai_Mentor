@@ -10,6 +10,7 @@ import { sendServerError } from "../utils/apiError.js";
 
 import {
   AppError,
+  BadRequestError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -1083,8 +1084,15 @@ const deleteReply = async (req, res, next) => {
     // Remove the reply
     replies.splice(replyIndex, 1);
 
+    if (post.acceptedReplyId === req.params.replyId) {
+      post.acceptedReplyId = null;
+    }
+
     post.replies = replies;
     post.changed("replies", true);
+    if (post.acceptedReplyId === req.params.replyId) {
+      post.acceptedReplyId = null;
+    }
     await post.save();
 
     const updated = await CommunityPost.findByPk(post.id, {
@@ -1098,6 +1106,86 @@ const deleteReply = async (req, res, next) => {
     });
 
     res.json(updated);
+  } catch (error) {
+    return forwardError(
+      next,
+      res,
+      new AppError(
+        "Internal Server Error",
+        500,
+        "INTERNAL_SERVER_ERROR",
+        [],
+        error?.message || "Server error",
+      ),
+      error,
+    );
+  }
+};
+
+// @desc    Accept or unaccept a reply as the answer to a course discussion post
+// @route   PUT /api/community/:id/accept-answer
+// @access  Private (Post author or Admin)
+const toggleAcceptedAnswer = async (req, res, next) => {
+  try {
+    const post = await CommunityPost.findByPk(req.params.id);
+
+    const accessError = await getPostAccessError(req, post);
+    if (accessError) return forwardError(next, res, accessError);
+
+    if (post.type !== "course") {
+      return forwardError(
+        next,
+        res,
+        new BadRequestError("Accepted answers are only supported on course discussions"),
+      );
+    }
+
+    const isOwner = String(post.userId) === String(req.user.id);
+    if (!isOwner && !isAdminUser(req.user)) {
+      return forwardError(
+        next,
+        res,
+        new ForbiddenError("Only the question author or an admin can accept an answer"),
+      );
+    }
+
+    const { replyId } = req.body;
+
+    // Toggle off if unaccepting or clicking the already-accepted reply
+    if (!replyId || post.acceptedReplyId === replyId) {
+      post.acceptedReplyId = null;
+    } else {
+      const targetReply = (post.replies || []).find(
+        (r) => String(r.id) === String(replyId) && !r.hidden,
+      );
+      if (!targetReply) {
+        return forwardError(next, res, new NotFoundError("Reply not found"));
+      }
+      post.acceptedReplyId = targetReply.id;
+
+      // Notify the reply author (if someone else accepted their answer)
+      if (String(targetReply.userId) !== String(req.user.id)) {
+        createNotification(targetReply.userId, {
+          title: "Your answer was accepted!",
+          message: `${req.user.name} marked your reply as the accepted answer.`,
+          type: "social",
+        });
+      }
+    }
+
+    await post.save();
+
+    const updated = await CommunityPost.findByPk(post.id, {
+      include: [
+        {
+          model: User,
+          as: "author",
+          attributes: ["id", "name", "email", "avatar_url", "googleId"],
+        },
+      ],
+    });
+
+    return res.json(updated);
   } catch (error) {
     return forwardError(
       next,
@@ -1193,4 +1281,5 @@ export {
   unhideContent,
   editReply,
   deleteReply,
+  toggleAcceptedAnswer,
 };

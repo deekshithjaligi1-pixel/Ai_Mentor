@@ -19,17 +19,21 @@ let videoWorker;
 export const processVideoJob = async (job) => {
   await AIVideo.update({ status: "processing" }, { where: { id: job.data.aiVideoId } });
 
-  const { courseTitle, lessonTitle, celebrity, userPreferences, aiVideoId } = job.data;
+  const { courseTitle, lessonTitle, celebrity, userPreferences, aiVideoId, requestId } = job.data;
 
   const response = await fetch(`${AI_SERVICE_URL}/generate`, {
     method: "POST",
     signal: AbortSignal.timeout(30000),
-    headers: { "Content-Type": "application/json", ...(await getAIServiceHeaders()) },
+    headers: {
+      "Content-Type": "application/json",
+      ...(await getAIServiceHeaders(undefined, requestId)),
+    },
     body: JSON.stringify({
       course: courseTitle,
       topic: lessonTitle,
       celebrity,
       preferences: userPreferences || null,
+      language: job.data.language,
       voice_id: job.data.voice_id,
       speech_rate: job.data.speech_rate,
       speech_pitch: job.data.speech_pitch,

@@ -40,6 +40,12 @@ npm run dev
 
 Seeding is optional. See [local commands](docs/getting-started/running-locally.md), [database upgrades](docs/backend/database-migrations.md) and [testing](docs/development/testing.md).
 
+For opt-in startup seeding, set `AUTO_SEED=true` in the `backend/.env` and/or
+`backendAdmin/.env` files. The main backend seeds courses only when the courses
+table is empty, and the admin backend creates the super admin only when that
+email does not already exist. Startup seeding remains disabled when `AUTO_SEED`
+is false or unset.
+
 ## Architecture
 
 ```text

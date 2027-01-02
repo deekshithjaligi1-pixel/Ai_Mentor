@@ -25,6 +25,10 @@ from backend.services.job_tracker import (
 )
 import backend.services.job_tracker as job_tracker
 from backend.services.media_processor import check_ffmpeg
+from backend.services.rate_limiter import (
+    close_rate_limiter,
+    initialize_rate_limiter,
+)
 from backend.oauth_auth import OAuth2Middleware
 
 logger = logging.getLogger(__name__)
@@ -43,28 +47,35 @@ async def lifespan(app: FastAPI):
     validate_rag_service_key()
     check_ffmpeg()
 
-    if RAG_ENABLED:
-        db.open_database_pool()
-        run_startup_embedding_guards()
-
-    job_tracker.shutting_down = False
+    await initialize_rate_limiter()
+    database_opened = False
 
     try:
-        yield
-    finally:
-        job_tracker.shutting_down = True
+        if RAG_ENABLED:
+            db.open_database_pool()
+            database_opened = True
+            run_startup_embedding_guards()
+
+        job_tracker.shutting_down = False
 
         try:
-            await wait_for_jobs_to_finish(
-                active_jobs=active_jobs,
-                job_status=job_status,
-                shutdown_failed_jobs=shutdown_failed_jobs,
-                timeout_seconds=JOB_SHUTDOWN_GRACE_PERIOD_SECONDS,
-                generation_cache=job_tracker.generation_cache,
-            )
+            yield
         finally:
-            if RAG_ENABLED:
-                db.close_database_pool()
+            job_tracker.shutting_down = True
+
+            try:
+                await wait_for_jobs_to_finish(
+                    active_jobs=active_jobs,
+                    job_status=job_status,
+                    shutdown_failed_jobs=shutdown_failed_jobs,
+                    timeout_seconds=JOB_SHUTDOWN_GRACE_PERIOD_SECONDS,
+                    generation_cache=job_tracker.generation_cache,
+                )
+            finally:
+                if database_opened:
+                    db.close_database_pool()
+    finally:
+        await close_rate_limiter()
 
 
 def create_app() -> FastAPI:

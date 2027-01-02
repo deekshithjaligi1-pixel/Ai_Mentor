@@ -292,7 +292,8 @@
     "from": "से",
     "to": "तक",
     "welcome_back_user": "वापस स्वागत है, {{name}}!",
-    "analytics_subtitle": "यहाँ आपकी सीखने की प्रगति और आगामी कार्य हैं",
+    "analytics_subtitle": "अपनी प्रगति पर नज़र रखें, अपने प्रदर्शन का विश्लेषण करें और अपने लक्ष्य हासिल करते रहें।",
+    "learner_fallback": "शिक्षार्थी",
     "vs_previous_period": "पिछली अवधि की तुलना में",
     "units": {
       "day_one": "{{count}} दिन",

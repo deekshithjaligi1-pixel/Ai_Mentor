@@ -3,7 +3,7 @@ dotenv.config();
 
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 
 import cloudinary from "../config/cloudinary.js";
 import { sequelize } from "../config/db.js";
@@ -41,7 +41,7 @@ const uploadImageToCloudinary = async (imagePath, courseId) => {
   }
 };
 
-async function seedCourses() {
+export async function seedCourses() {
   try {
     console.log("\n🌱 Starting optimized seeding...\n");
 
@@ -62,7 +62,7 @@ async function seedCourses() {
         `Found ${existingCourseCount} existing course(s). ` +
           "Safe seed skipped; no data was changed.",
       );
-      process.exit(0);
+      return { status: "skipped", existingCourseCount };
     }
 
     if (resetRequested) {
@@ -87,6 +87,8 @@ async function seedCourses() {
     const learningData = JSON.parse(fs.readFileSync(learningPath, "utf8"));
 
     const courses = coursesData.popularCourses || [];
+
+    let failedCourseCount = 0;
 
     for (const course of courses) {
       console.log(`📚 Seeding: ${course.title}`);
@@ -194,6 +196,7 @@ async function seedCourses() {
         console.log(`✅ Done: ${course.title}\n`);
       } catch (err) {
         await transaction.rollback();
+        failedCourseCount += 1;
         console.error(`❌ Failed course: ${course.title}`, err.message);
       }
 
@@ -201,12 +204,23 @@ async function seedCourses() {
       await new Promise((res) => setTimeout(res, 100));
     }
 
+    if (failedCourseCount > 0) {
+      throw new Error(`${failedCourseCount} course(s) failed during seeding`);
+    }
+
     console.log("🎉Course Seeding completed!\n");
-    process.exit(0);
+    return { status: "seeded" };
   } catch (error) {
     console.error("❌ Seeder crash:", error);
-    process.exit(1);
+    throw error;
   }
 }
 
-seedCourses();
+const isDirectRun =
+  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectRun) {
+  seedCourses()
+    .then(() => process.exit(0))
+    .catch(() => process.exit(1));
+}

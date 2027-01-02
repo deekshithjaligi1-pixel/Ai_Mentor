@@ -5,24 +5,48 @@ For shared HTTP error responses and status-code conventions, see [Error conventi
 
 ## Main API routes
 
-| Method | Route                           | Purpose                                                          |
-| ------ | ------------------------------- | ---------------------------------------------------------------- |
-| `GET`  | `/`                             | Basic service response used for readiness checks                 |
-| `POST` | `/generate`                     | Queue lesson script, narration, video, and subtitle generation   |
-| `POST` | `/generate-quiz`                | Generate a multiple-choice quiz from lesson text                 |
-| `POST` | `/explain-code`                 | Explain, debug, or optimize submitted code                       |
-| `GET`  | `/status/{job_id}`              | Return generation status and generated asset metadata            |
-| `GET`  | `/transcript/{filename}`        | Return a generated transcript                                    |
-| `POST` | `/generate-syllabus`            | Generate a structured course syllabus                            |
-| `POST` | `/generate-flashcards`          | Generate study flashcards from a lesson transcript               |
-| `POST` | `/chunk-text`                   | Preview structure-aware chunks for submitted document text       |
-| `GET`  | `/voices`                       | Return available narration voices                                |
-| `GET`  | `/video-stream/{filename}`      | Serve a local generated video when cloud delivery is unavailable |
-| `GET`  | `/transcript-stream/{filename}` | Serve a local transcript file                                    |
+| Method | Route                           | Implementation                                      | Purpose                                                     |
+| ------ | ------------------------------- | --------------------------------------------------- | ----------------------------------------------------------- |
+| `GET`  | `/`                             | `ai_service/backend/api/v1/endpoints/home.py`       | Basic service information                                   |
+| `GET`  | `/voices`                       | `ai_service/backend/api/v1/endpoints/voices.py`     | Return available narration voices                           |
+| `POST` | `/generate-syllabus`            | `ai_service/backend/api/v1/endpoints/syllabus.py`   | Generate a structured course syllabus                       |
+| `POST` | `/generate-quiz`                | `ai_service/backend/api/v1/endpoints/quiz.py`       | Generate a multiple-choice quiz                             |
+| `POST` | `/generate-flashcards`          | `ai_service/backend/api/v1/endpoints/flashcards.py` | Generate study flashcards                                   |
+| `POST` | `/explain-code`                 | `ai_service/backend/api/v1/endpoints/code.py`       | Explain, debug, or optimize submitted code                  |
+| `POST` | `/generate`                     | `ai_service/backend/api/v1/endpoints/lessons.py`    | Start lesson generation                                     |
+| `GET`  | `/status/{job_id}`              | `ai_service/backend/api/v1/endpoints/jobs.py`       | Return generation job status and asset metadata             |
+| `GET`  | `/transcript/{filename}`        | `ai_service/backend/api/v1/endpoints/jobs.py`       | Retrieve a generated transcript                             |
+| `POST` | `/assistant/chat`               | `ai_service/backend/api/v1/endpoints/assistant.py`  | Generate an assistant response                              |
+| `POST` | `/generate-summary`             | `ai_service/backend/api/v1/endpoints/summary.py`    | Generate a lesson summary                                   |
+| `POST` | `/chunk-text`                   | `ai_service/backend/api/v1/endpoints/chunking.py`   | Preview structure-aware chunks for submitted text           |
+| `GET`  | `/health/live`                  | `ai_service/backend/api/v1/endpoints/health.py`     | Check whether the service is alive                          |
+| `GET`  | `/health/ready`                 | `ai_service/backend/api/v1/endpoints/health.py`     | Check whether the service is ready                          |
+| `GET`  | `/video-stream/{filename}`      | `ai_service/backend/main.py`                        | Serve generated videos and locally available subtitle files |
+| `GET`  | `/transcript-stream/{filename}` | `ai_service/backend/main.py`                        | Serve generated transcript text files                       |
 
-Use the running service's FastAPI documentation for the current request and response schemas.
+The API router is registered in `ai_service/backend/api/v1/router.py`. Endpoint implementations are located in `ai_service/backend/api/v1/endpoints/`. Static media routes are mounted in `ai_service/backend/main.py`.
 
-The authenticated user API also exposes `POST /api/ai/chunk-text`, which proxies document text to the AI service and returns chunk metadata for testing. This preview endpoint does not save documents or create embeddings.
+The running service provides interactive documentation at `http://127.0.0.1:8000/docs` and its generated OpenAPI schema at `http://127.0.0.1:8000/openapi.json`.
+
+The route implementations and generated OpenAPI output are the source of truth for current endpoint behavior and request/response schemas. The API router is included without an additional URL prefix.
+
+The authenticated Node.js user API also exposes `POST /api/ai/chunk-text`. This endpoint proxies document text to the AI service and returns chunk metadata for testing. It is separate from the FastAPI `POST /chunk-text` endpoint.
+
+## Authentication
+
+The FastAPI application applies OAuth2 authentication middleware globally to HTTP requests.
+
+- `GET /` is publicly accessible.
+- `OPTIONS` requests are allowed for CORS preflight.
+- All other HTTP routes require a valid OAuth2 bearer token.
+- The required scope defaults to `ai:access` and can be configured through `OAUTH_REQUIRED_SCOPE`.
+- Missing or invalid tokens return HTTP 401.
+- Tokens without the required scope return HTTP 403.
+- If OAuth2 is not configured, protected requests return HTTP 503.
+
+The `/assistant/chat` and `/chunk-text` endpoints also require service-key verification.
+
+See [Service authentication](authentication.md) for configuration details.
 
 ### Generated Video and Transcript Streaming
 
@@ -85,6 +109,47 @@ Generated media is stored locally during processing.
 curl "http://localhost:8000/voices?language=English&gender=Female"
 ```
 
+## Lesson Summary Generation
+
+The `POST /generate-summary` endpoint generates an introduction and key concepts for a given topic. It supports optional reading-level customization.
+
+### Request body
+
+```json
+{
+  "topic": "Python programming",
+  "reading_level": "beginner"
+}
+```
+
+### Request fields
+
+| Field           | Required | Description                                               |
+| --------------- | -------- | --------------------------------------------------------- |
+| `topic`         | Yes      | Lesson topic (1–200 characters).                          |
+| `reading_level` | No       | Reading level: `beginner`, `intermediate`, or `advanced`. |
+
+### Supported reading levels
+
+- **beginner:** Uses simple language, everyday examples, and minimal technical jargon.
+- **intermediate:** Uses technical terminology with supporting explanations.
+- **advanced:** Provides in-depth concepts, technical details, and mathematical foundations where relevant.
+
+The `reading_level` field is optional. If omitted, the existing default prompt behavior is preserved.
+
+Unsupported reading-level values, including `expert` and an empty string, return HTTP 422.
+
+### Response body
+
+```json
+{
+  "introduction": "An introduction to Python programming.",
+  "key_concepts": ["Python syntax", "Variables", "Data types"]
+}
+```
+
+The response schema remains unchanged regardless of the selected reading level.
+
 ## Generation workflow
 
 1. Validate the lesson request.
@@ -135,16 +200,9 @@ Supported levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`.
 
 ## Security notes
 
-Lesson, syllabus, quiz, and flashcard generation send fixed task instructions in
-the provider's system-instruction field and caller-controlled values as a
-separate, JSON-serialized user message. The system instructions tell the model
-to treat JSON values as untrusted content rather than instructions. JSON
-serialization preserves input as data but cannot guarantee resistance to every
-prompt injection.
+Lesson, syllabus, quiz, and flashcard generation send fixed task instructions in the provider's system-instruction field and caller-controlled values as a separate, JSON-serialized user message. The system instructions tell the model to treat JSON values as untrusted content rather than instructions. JSON serialization preserves input as data but cannot guarantee resistance to every prompt injection.
 
-Lesson preferences are validated against the supported fields
-`explanation_type`, `learning_style`, `teaching_pace`, `example_type`, and
-`focus_area`; unknown keys are rejected.
+Lesson preferences are validated against the supported fields `explanation_type`, `learning_style`, `teaching_pace`, `example_type`, and `focus_area`; unknown keys are rejected.
 
 - Never commit `.env` files, provider keys, database credentials, or generated authentication tokens.
 - Do not print raw request objects, generated secrets, full credential values, or provider authorization headers.

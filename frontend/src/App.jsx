@@ -78,6 +78,13 @@ const App = () => {
         {/* PUBLIC DOCUMENTATION */}
         <Route path="/documentation" element={<DocumentationPage />} />
 
+        {/* PUBLIC CERTIFICATE VERIFICATION */}
+        <Route path="/verify-certificate" element={<CertificatesPage verifyMode />} />
+        <Route
+          path="/verify-certificate/:certificateId"
+          element={<CertificatesPage verifyMode />}
+        />
+
         {/* =========================
             PROTECTED ROUTES (USER)
         ========================= */}

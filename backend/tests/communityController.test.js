@@ -277,3 +277,147 @@ test("duplicate reports return conflict without creating another report", async 
   assert.equal(state.statusCode, 409);
   assert.equal(creates, 0);
 });
+
+test("toggleAcceptedAnswer lets enrolled course post author accept and unaccept a reply", async () => {
+  User.findByPk = async () => ({ purchasedCourses: [{ courseId: 10 }] });
+  let saves = 0;
+  const post = {
+    id: "p1",
+    type: "course",
+    courseId: 10,
+    userId: "u1",
+    acceptedReplyId: null,
+    replies: [{ id: "r1", userId: "u2", hidden: false }],
+    async save() {
+      saves += 1;
+    },
+  };
+  CommunityPost.findByPk = async () => post;
+
+  // Accept reply r1
+  let outcome = response();
+  await community.toggleAcceptedAnswer(
+    { user: { id: "u1", name: "Author" }, params: { id: "p1" }, body: { replyId: "r1" } },
+    outcome.res,
+  );
+  assert.equal(outcome.state.statusCode, 200);
+  assert.equal(post.acceptedReplyId, "r1");
+  assert.equal(saves, 1);
+
+  // Clicking same reply toggles it off
+  outcome = response();
+  await community.toggleAcceptedAnswer(
+    { user: { id: "u1", name: "Author" }, params: { id: "p1" }, body: { replyId: "r1" } },
+    outcome.res,
+  );
+  assert.equal(outcome.state.statusCode, 200);
+  assert.equal(post.acceptedReplyId, null);
+  assert.equal(saves, 2);
+});
+
+test("toggleAcceptedAnswer allows admin to accept a reply", async () => {
+  const post = {
+    id: "p1",
+    type: "course",
+    courseId: 10,
+    userId: "u1",
+    acceptedReplyId: null,
+    replies: [{ id: "r1", userId: "u2", hidden: false }],
+    async save() {},
+  };
+  CommunityPost.findByPk = async () => post;
+
+  const { state, res } = response();
+  await community.toggleAcceptedAnswer(
+    {
+      user: { id: "admin1", name: "Admin", role: "admin" },
+      params: { id: "p1" },
+      body: { replyId: "r1" },
+    },
+    res,
+  );
+  assert.equal(state.statusCode, 200);
+  assert.equal(post.acceptedReplyId, "r1");
+});
+
+test("toggleAcceptedAnswer rejects non-owner learner with 403", async () => {
+  User.findByPk = async () => ({ purchasedCourses: [{ courseId: 10 }] });
+  const post = {
+    id: "p1",
+    type: "course",
+    courseId: 10,
+    userId: "u1",
+    acceptedReplyId: null,
+    replies: [{ id: "r1", userId: "u2", hidden: false }],
+  };
+  CommunityPost.findByPk = async () => post;
+
+  const { state, res } = response();
+  await community.toggleAcceptedAnswer(
+    { user: { id: "u2", role: "user" }, params: { id: "p1" }, body: { replyId: "r1" } },
+    res,
+  );
+  assert.equal(state.statusCode, 403);
+});
+
+test("toggleAcceptedAnswer rejects global posts with 400", async () => {
+  const post = {
+    id: "p1",
+    type: "global",
+    userId: "u1",
+    acceptedReplyId: null,
+    replies: [{ id: "r1", userId: "u2", hidden: false }],
+  };
+  CommunityPost.findByPk = async () => post;
+
+  const { state, res } = response();
+  await community.toggleAcceptedAnswer(
+    { user: { id: "u1", role: "user" }, params: { id: "p1" }, body: { replyId: "r1" } },
+    res,
+  );
+  assert.equal(state.statusCode, 400);
+});
+
+test("toggleAcceptedAnswer returns 404 for missing or hidden reply", async () => {
+  User.findByPk = async () => ({ purchasedCourses: [{ courseId: 10 }] });
+  const post = {
+    id: "p1",
+    type: "course",
+    courseId: 10,
+    userId: "u1",
+    acceptedReplyId: null,
+    replies: [{ id: "r-hidden", userId: "u2", hidden: true }],
+  };
+  CommunityPost.findByPk = async () => post;
+
+  const { state, res } = response();
+  await community.toggleAcceptedAnswer(
+    { user: { id: "u1", role: "user" }, params: { id: "p1" }, body: { replyId: "r-hidden" } },
+    res,
+  );
+  assert.equal(state.statusCode, 404);
+});
+
+test("deleteReply clears acceptedReplyId when the accepted reply is deleted", async () => {
+  User.findByPk = async () => ({ purchasedCourses: [{ courseId: 10 }] });
+  const post = {
+    id: "p1",
+    type: "course",
+    courseId: 10,
+    userId: "u1",
+    acceptedReplyId: "r1",
+    replies: [{ id: "r1", userId: "u2" }],
+    changed() {},
+    async save() {},
+  };
+  CommunityPost.findByPk = async () => post;
+
+  const { state, res } = response();
+  await community.deleteReply(
+    { user: { id: "u2", role: "user" }, params: { id: "p1", replyId: "r1" } },
+    res,
+  );
+  assert.equal(state.statusCode, 200);
+  assert.equal(post.acceptedReplyId, null);
+  assert.deepEqual(post.replies, []);
+});

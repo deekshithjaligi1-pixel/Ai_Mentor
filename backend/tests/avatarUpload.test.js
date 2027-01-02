@@ -168,3 +168,72 @@ test("avatar upload accepts valid image and saves with safe random name", async 
     fs.unlinkSync(fullPath);
   }
 });
+
+test("avatar upload rejects spoofed file content disguised as PNG", async () => {
+  const token = jwt.sign({ id: "user-1" }, process.env.JWT_SECRET);
+  const boundary = "----WebKitFormBoundaryTest";
+  const fakePng = Buffer.from("<html><script>alert(1)</script></html>");
+
+  const body = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="avatar"; filename="fake.png"\r\nContent-Type: image/png\r\n\r\n`,
+    ),
+    fakePng,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+
+  const res = await fetch(`${baseUrl}/api/users/profile`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": `multipart/form-data; boundary=${boundary}`,
+    },
+    body,
+  });
+
+  assert.equal(res.status, 400);
+  const data = await res.json();
+  assert.equal(data.error.code, "BAD_REQUEST");
+  assert.equal(data.error.message, "Invalid or spoofed image file content");
+});
+
+test("avatar delete requires authentication", async () => {
+  const res = await fetch(`${baseUrl}/api/users/profile/avatar`, {
+    method: "DELETE",
+  });
+  assert.equal(res.status, 401);
+});
+
+test("avatar delete removes own avatar file and clears avatar_url", async () => {
+  const token = jwt.sign({ id: "user-1" }, process.env.JWT_SECRET);
+  const tempName = "old-avatar-test.png";
+  const tempPath = path.join(process.cwd(), "uploads", tempName);
+  fs.writeFileSync(tempPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+  let savedAvatar = `/uploads/${tempName}`;
+  User.findByPk = async (id) => ({
+    id: String(id),
+    name: "Test User",
+    email: "test@example.com",
+    role: "user",
+    avatar_url: savedAvatar,
+    isProfileComplete: true,
+    isBlocked: false,
+    passwordChangedAt: null,
+    purchasedCourses: [],
+    async save() {
+      savedAvatar = this.avatar_url;
+    },
+  });
+
+  const res = await fetch(`${baseUrl}/api/users/profile/avatar`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.avatar_url, null);
+  assert.equal(savedAvatar, null);
+  assert.equal(fs.existsSync(tempPath), false);
+});

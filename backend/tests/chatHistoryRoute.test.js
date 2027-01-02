@@ -203,6 +203,26 @@ test("history is optional and the request without it is unchanged", async () => 
   assert.equal(typeof aiServiceCalls[0].body.context, "string");
 });
 
+test("educational questions containing preference and navigation terms reach the AI service", async () => {
+  const messages = [
+    "What programming language should I learn first?",
+    "What is a learning goal?",
+    "What courses should I take to learn Python?",
+    "Explain progress tracking",
+  ];
+
+  for (const message of messages) {
+    const { status, body } = await post("/api/assistant/chat", { message }, 1);
+
+    assert.equal(status, 200);
+    assert.equal(body.reply, "Step 2 is about the DOM.");
+    assert.equal(aiServiceCalls.at(-1).body.message, message);
+    assert.match(aiServiceCalls.at(-1).body.context, /Learning Goal:/);
+  }
+
+  assert.equal(aiServiceCalls.length, messages.length);
+});
+
 test("normalized history is what gets forwarded", async () => {
   const { status } = await post(
     "/api/assistant/chat",

@@ -18,6 +18,16 @@ export default function AITranscript({
   formatTime,
 }) {
   const { t } = useTranslation();
+  const sortedCaptions = [...(captions || [])]
+  .filter(
+    (caption) =>
+      caption &&
+      Number.isFinite(caption.start) &&
+      caption.start >= 0 &&
+      Number.isFinite(caption.end) &&
+      caption.end > caption.start
+  )
+  .sort((a, b) => a.start - b.start);
   const headingId = `${id}-heading`;
   const content = (
     <>
@@ -43,13 +53,13 @@ export default function AITranscript({
             <LoaderCircle className="motion-safe:animate-spin" size={24} aria-hidden="true" />
             <p>{t("learning.transcript_loading")}</p>
           </div>
-        ) : captions.length ? (
+        ) : sortedCaptions.length ? (
           <ol className="lw-cues">
-            {captions.map((caption, index) => {
+            {sortedCaptions.map((caption, index) => {
               const active =
                 currentTime >= caption.start &&
                 (currentTime < caption.end ||
-                  (index === captions.length - 1 && currentTime === caption.end));
+                  (index === sortedCaptions.length - 1 && currentTime === caption.end));
               return (
                 <li key={`${caption.start}-${index}`} ref={active ? activeCaptionRef : null}>
                   <button

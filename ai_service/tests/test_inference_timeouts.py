@@ -71,7 +71,7 @@ def test_generate_quiz_gemini_timeout_falls_back_to_groq():
     assert groq.call_args.kwargs["timeout"] == LLM_TIMEOUT_SECONDS
 
 
-def test_generate_quiz_both_provider_timeouts_return_empty_quiz():
+def test_generate_quiz_both_provider_timeouts_return_503():
     groq_timeout = APITimeoutError(request=httpx.Request("POST", "https://api.groq.com"))
 
     with (
@@ -90,8 +90,8 @@ def test_generate_quiz_both_provider_timeouts_return_empty_quiz():
         with TestClient(api.app) as client:
             response = _post_generate_quiz(client)
 
-    assert response.status_code == 200
-    assert response.json() == {"questions": []}
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Failed to generate quiz"}
     gemini.assert_called_once()
     groq.assert_called_once()
     assert gemini.call_args.kwargs["config"].http_options.timeout == LLM_TIMEOUT_SECONDS * 1000

@@ -9,6 +9,8 @@ const { default: Notification } = await import("../models/Notification.js");
 const { default: Preference } = await import("../models/Preference.js");
 const { default: CourseFeedback } = await import("../models/CourseFeedback.js");
 const { default: Course } = await import("../models/Course.js");
+const { default: Module } = await import("../models/Module.js");
+const { default: Lesson } = await import("../models/Lesson.js");
 const calendar = await import("../controllers/calendarTaskController.js");
 const notifications = await import("../controllers/notificationController.js");
 const preferences = await import("../controllers/preferenceController.js");
@@ -33,6 +35,9 @@ const originals = {
   feedbackFindAll: CourseFeedback.findAll,
   feedbackFindOne: CourseFeedback.findOne,
   courseUpdate: Course.update,
+  courseFindByPk: Course.findByPk,
+  moduleFindAll: Module.findAll,
+  lessonFindAll: Lesson.findAll,
 };
 
 const response = () => {
@@ -70,6 +75,9 @@ beforeEach(() => {
   CourseFeedback.findAll = async () => [{ avgRating: "0", totalReviews: "0" }];
   CourseFeedback.findOne = async () => null;
   Course.update = async () => [1];
+  Course.findByPk = async () => ({ id: 7 });
+  Module.findAll = async () => [{ id: 1 }];
+  Lesson.findAll = async () => [{ id: 11 }];
 });
 
 after(() => {
@@ -88,6 +96,9 @@ after(() => {
   CourseFeedback.findAll = originals.feedbackFindAll;
   CourseFeedback.findOne = originals.feedbackFindOne;
   Course.update = originals.courseUpdate;
+  Course.findByPk = originals.courseFindByPk;
+  Module.findAll = originals.moduleFindAll;
+  Lesson.findAll = originals.lessonFindAll;
 });
 
 test("calendar and community schemas enforce required domain rules", () => {
@@ -258,20 +269,35 @@ test("preferences create and update complete user-scoped records", async () => {
 
 test("feedback rejects invalid ratings and non-enrolled users", async () => {
   let outcome = response();
+
+  // Reject invalid rating.
   await feedback.submitFeedback(
-    { params: { courseId: "7" }, body: { rating: 0 }, user: { id: "u", purchasedCourses: [] } },
+    {
+      params: { courseId: "7" },
+      body: { rating: 0 },
+      user: { id: "u", purchasedCourses: [] },
+    },
     outcome.res,
   );
+
   assert.equal(outcome.state.statusCode, 400);
+
+  // Reject users who are not enrolled.
   outcome = response();
+
   await feedback.submitFeedback(
-    { params: { courseId: "7" }, body: { rating: 5 }, user: { id: "u", purchasedCourses: [] } },
+    {
+      params: { courseId: "7" },
+      body: { rating: 5 },
+      user: { id: "u", purchasedCourses: [] },
+    },
     outcome.res,
   );
+
   assert.equal(outcome.state.statusCode, 403);
 });
 
-test("feedback creates an enrolled review and recomputes the course rating", async () => {
+test("feedback creates a completed-course review and recomputes the course rating", async () => {
   const record = {
     id: 1,
     rating: 5,
@@ -281,31 +307,121 @@ test("feedback creates an enrolled review and recomputes the course rating", asy
     createdAt: "now",
     updatedAt: "now",
   };
+
   let findArgs;
+
   CourseFeedback.findOrCreate = async (args) => {
     findArgs = args;
     return [record, true];
   };
+
   CourseFeedback.findAll = async () => [{ avgRating: "4.5", totalReviews: "2" }];
+
   let courseUpdate;
+
   Course.update = async (...args) => {
     courseUpdate = args;
     return [1];
   };
+
   const { state, res } = response();
+
   await feedback.submitFeedback(
     {
       params: { courseId: "7" },
       body: { rating: 5, review: " Great " },
-      user: { id: "u", name: "User", purchasedCourses: [{ courseId: 7 }] },
+      user: {
+        id: "u",
+        name: "User",
+        purchasedCourses: [
+          {
+            courseId: 7,
+            progress: {
+              completedLessons: [{ lessonId: 11 }],
+            },
+          },
+        ],
+      },
     },
     res,
   );
+
   assert.equal(state.statusCode, 201);
-  assert.deepEqual(findArgs.where, { courseId: 7, userId: "u" });
+  assert.deepEqual(findArgs.where, {
+    courseId: 7,
+    userId: "u",
+  });
   assert.equal(findArgs.defaults.review, "Great");
+
   assert.deepEqual(courseUpdate, [{ rating: 4.5 }, { where: { id: 7 } }]);
+
   assert.equal(state.body.totalReviews, 2);
+});
+
+test("feedback rejects enrolled users who have not completed all lessons", async () => {
+  let createCalled = false;
+
+  CourseFeedback.findOrCreate = async () => {
+    createCalled = true;
+    throw new Error("Review should not be created");
+  };
+
+  const { state, res } = response();
+
+  await feedback.submitFeedback(
+    {
+      params: { courseId: "7" },
+      body: {
+        rating: 5,
+        review: "Great course",
+      },
+      user: {
+        id: "u",
+        purchasedCourses: [
+          {
+            courseId: 7,
+            progress: {
+              completedLessons: [],
+            },
+          },
+        ],
+      },
+    },
+    res,
+  );
+
+  assert.equal(state.statusCode, 403);
+  assert.equal(createCalled, false);
+});
+
+test("feedback rejects users who completed only some lessons", async () => {
+  Lesson.findAll = async () => [{ id: 11 }, { id: 12 }];
+
+  const { state, res } = response();
+
+  await feedback.submitFeedback(
+    {
+      params: { courseId: "7" },
+      body: {
+        rating: 4,
+        review: "Good course",
+      },
+      user: {
+        id: "u",
+        purchasedCourses: [
+          {
+            courseId: 7,
+            progress: {
+              completedLessons: [{ lessonId: 11 }],
+            },
+          },
+        ],
+      },
+    },
+    res,
+  );
+
+  assert.equal(state.statusCode, 403);
 });
 
 test("feedback deletion is owner-scoped and recomputes rating", async () => {

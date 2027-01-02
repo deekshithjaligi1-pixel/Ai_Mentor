@@ -7,8 +7,9 @@ process.env.NODE_ENV = "test";
 const { default: User } = await import("../models/User.js");
 const { default: Preference } = await import("../models/Preference.js");
 const { default: Course } = await import("../models/Course.js");
+const { default: Certificate } = await import("../models/Certificate.js");
 const { getChatContext, chatWithAssistant } = await import("../controllers/chatController.js");
-const { getCertificates, generateCertificate } =
+const { getCertificates, generateCertificate, verifyCertificate } =
   await import("../controllers/certificateController.js");
 
 const originals = {
@@ -16,6 +17,9 @@ const originals = {
   preferenceFindOne: Preference.findOne,
   courseFindByPk: Course.findByPk,
   courseFindAll: Course.findAll,
+  certificateFindOne: Certificate.findOne,
+  certificateFindAll: Certificate.findAll,
+  certificateCreate: Certificate.create,
 };
 
 const response = () => {
@@ -47,6 +51,9 @@ beforeEach(() => {
   Preference.findOne = async () => null;
   Course.findByPk = async () => null;
   Course.findAll = async () => [];
+  Certificate.findOne = async () => null;
+  Certificate.findAll = async () => [];
+  Certificate.create = async (data) => data;
 });
 
 after(() => {
@@ -54,6 +61,9 @@ after(() => {
   Preference.findOne = originals.preferenceFindOne;
   Course.findByPk = originals.courseFindByPk;
   Course.findAll = originals.courseFindAll;
+  Certificate.findOne = originals.certificateFindOne;
+  Certificate.findAll = originals.certificateFindAll;
+  Certificate.create = originals.certificateCreate;
 });
 
 test("chat context is scoped to the authenticated user and supplies defaults", async () => {
@@ -540,4 +550,101 @@ test("invalid AI service route is dropped and empty replies use a localization k
   );
   assert.match(source, /Object\.values\(APP_ROUTES\)\.includes\(result\.route\)/);
   assert.match(source, /assistant\.responses\.empty_response/);
+});
+
+test("certificate verification returns approved public fields for valid certificate without private data", async () => {
+  const issuedAt = new Date("2026-05-01T10:00:00.000Z");
+  Certificate.findOne = async ({ where }) => {
+    assert.equal(where.certificateId, "CERT-A1B2C3D4E5F67890");
+    return {
+      id: "internal-uuid-should-not-leak",
+      certificateId: "CERT-A1B2C3D4E5F67890",
+      userId: "private-user-uuid",
+      email: "private@example.com",
+      courseId: 42,
+      recipientName: "Alex Rivera",
+      courseTitle: "Full-Stack React & Node",
+      issuedAt,
+      status: "valid",
+    };
+  };
+
+  const { state, res } = response();
+  await verifyCertificate({ params: { certificateId: "cert-a1b2c3d4e5f67890" } }, res);
+
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(state.body, {
+    status: "valid",
+    valid: true,
+    certificateId: "CERT-A1B2C3D4E5F67890",
+    recipientName: "Alex Rivera",
+    courseTitle: "Full-Stack React & Node",
+    issuedAt,
+    issuer: "UptoSkills",
+  });
+  assert.equal(state.body.userId, undefined);
+  assert.equal(state.body.email, undefined);
+  assert.equal(state.body.id, undefined);
+});
+
+test("certificate verification returns revoked status without leaking private data", async () => {
+  const issuedAt = new Date("2026-04-01T10:00:00.000Z");
+  const revokedAt = new Date("2026-04-15T12:00:00.000Z");
+  Certificate.findOne = async () => ({
+    id: "internal-uuid",
+    certificateId: "CERT-REVOKED12345678",
+    userId: "private-user-uuid",
+    recipientName: "Alex Rivera",
+    courseTitle: "System Design",
+    issuedAt,
+    revokedAt,
+    status: "revoked",
+  });
+
+  const { state, res } = response();
+  await verifyCertificate({ params: { certificateId: "CERT-REVOKED12345678" } }, res);
+
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(state.body, {
+    status: "revoked",
+    valid: false,
+    certificateId: "CERT-REVOKED12345678",
+    courseTitle: "System Design",
+    issuedAt,
+    revokedAt,
+  });
+  assert.equal(state.body.userId, undefined);
+  assert.equal(state.body.recipientName, undefined);
+});
+
+test("certificate verification returns 404 invalid for unknown or malformed identifiers without DB lookup on invalid format", async () => {
+  let lookups = 0;
+  Certificate.findOne = async () => {
+    lookups += 1;
+    return null;
+  };
+
+  // Malformed / enumeration-probing identifiers should not hit the database
+  for (const badId of ["", "123", "CERT-SHORT", "CERT-../admin", "invalid-format"]) {
+    const { state, res } = response();
+    await verifyCertificate({ params: { certificateId: badId } }, res);
+    assert.equal(state.statusCode, 404);
+    assert.deepEqual(state.body, {
+      status: "invalid",
+      valid: false,
+      message: "Certificate not found or invalid.",
+    });
+  }
+  assert.equal(lookups, 0);
+
+  // Well-formed but non-existent identifier queries DB and returns 404 invalid
+  const { state, res } = response();
+  await verifyCertificate({ params: { certificateId: "CERT-0000000000000000" } }, res);
+  assert.equal(lookups, 1);
+  assert.equal(state.statusCode, 404);
+  assert.deepEqual(state.body, {
+    status: "invalid",
+    valid: false,
+    message: "Certificate not found or invalid.",
+  });
 });

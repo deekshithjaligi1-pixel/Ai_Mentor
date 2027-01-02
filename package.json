@@ -21,6 +21,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check . --end-of-line auto",
     "dev:ai": "node scripts/dev-runner.cjs ai",
+    "eval:ai": "node ai_service/run-eval.cjs",
     "setup:ai": "node scripts/install-dependencies.cjs --ai-only",
     "build": "npm run build --prefix frontend && npm run build --prefix frontendAdmin",
     "db:status": "npm run db:migrate:status --prefix backend",
@@ -33,7 +34,7 @@
   "devDependencies": {
     "cross-env": "^10.1.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.7.0",
+    "lint-staged": "^17.7.1",
     "prettier": "3.10.3"
   },
   "engines": {

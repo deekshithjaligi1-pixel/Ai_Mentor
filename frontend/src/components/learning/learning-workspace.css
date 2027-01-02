@@ -471,6 +471,46 @@
   outline: 2px solid #3b82f6;
   outline-offset: 2px;
 }
+.lw-voice-settings {
+  display: grid;
+  gap: 12px;
+  padding: 0 22px 22px;
+}
+.lw-voice-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.lw-voice-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+.lw-voice-field select {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-canvas-alt);
+  color: var(--color-text-main);
+  font-size: 13px;
+  font-weight: 500;
+}
+.lw-voice-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.lw-voice-status--error {
+  color: var(--color-danger, #ef4444);
+}
 .lw-overlay--popover {
   background: rgb(0 0 0 / 0.12);
 }

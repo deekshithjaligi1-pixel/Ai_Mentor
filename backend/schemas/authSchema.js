@@ -1,4 +1,13 @@
 import { z } from "zod";
+
+export const normalizeEmail = (email) => (typeof email === "string" ? email.trim() : email);
+
+export const emailSchema = z
+  .string()
+  .trim()
+  .refine((email) => !/\s/.test(email), "Email must not contain whitespace")
+  .email("Invalid email format");
+
 export const passwordSchema = z
   .string()
   .min(8, "Password must be at least 8 characters long")
@@ -11,15 +20,15 @@ export const registerSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required").max(50, "First name too long"),
   lastName: z.string().trim().min(1, "Last name is required").max(50, "Last name too long"),
   name: z.string().trim().min(2, "Name must be at least 2 characters long"),
-  email: z.string().email("Invalid email format"),
+  email: emailSchema,
   password: passwordSchema,
 });
 export const loginSchema = z.object({
-  email: z.string().email("Invalid email format"),
+  email: emailSchema,
   password: z.string().min(1, "Password is required"),
 });
 export const forgotPasswordSchema = z.object({
-  email: z.string().email("Invalid email format"),
+  email: emailSchema,
 });
 export const resetPasswordSchema = z.object({
   password: passwordSchema,

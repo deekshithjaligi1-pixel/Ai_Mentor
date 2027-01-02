@@ -5,6 +5,10 @@ export const createCalendarTaskSchema = z.object({
   status: z.enum(["Upcoming", "Ongoing", "Completed"]).optional(),
 });
 export const updateCalendarTaskSchema = z.object({
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format")
+    .optional(),
   text: z.string().min(1, "Task text cannot be empty").optional(),
   status: z.enum(["Upcoming", "Ongoing", "Completed"]).optional(),
 });

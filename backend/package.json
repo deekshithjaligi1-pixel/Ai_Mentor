@@ -13,6 +13,7 @@
     "db:migrate:undo": "node scripts/migrate.js down",
     "db:migrate:status": "node scripts/migrate.js status",
     "db:migrate:baseline": "node scripts/migrate.js baseline",
+    "db:migrate:check": "node scripts/checkMigrations.js",
     "db:pgvector:check": "node scripts/checkPgvector.js",
     "lint": "eslint .",
     "test": "node -e \"process.env.NODE_ENV='test'; import('node:child_process').then(({spawnSync}) => { const r = spawnSync(process.execPath, ['--test'], { stdio: 'inherit', env: process.env }); process.exit(r.status ?? 1); })\""
@@ -20,7 +21,7 @@
   "dependencies": {
     "bcrypt": "^6.0.0",
     "bullmq": "^6.7.16",
-    "cloudinary": "^2.11.0",
+    "cloudinary": "^2.12.1",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.2.1",
@@ -30,14 +31,14 @@
     "ioredis": "^5.11.1",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.5.0",
-    "node-cron": "^4.6.0",
+    "node-cron": "^4.6.2",
     "nodemailer": "^10.6.6",
     "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
     "pg-hstore": "^2.3.4",
     "pino": "^10.4.0",
     "rate-limit-redis": "^6.0.1",
-    "razorpay": "^2.9.8",
+    "razorpay": "^2.9.9",
     "sequelize": "^6.37.8",
     "sqlite3": "^6.0.1",
     "stripe": "^23.4.0",
@@ -47,7 +48,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.13.0",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "ioredis-mock": "^8.13.1",
     "nodemon": "^3.1.11"
   }

@@ -70,3 +70,6 @@ export const reportContentSchema = z.object({
 export const moderateReportSchema = z.object({
   action: z.enum(["hidden", "deleted", "dismissed"]),
 });
+export const acceptAnswerSchema = z.object({
+  replyId: z.string().uuid("Invalid reply ID").nullable().optional(),
+});

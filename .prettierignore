@@ -1,6 +1,7 @@
 # Dependencies
 **/node_modules
-.venv
+**/.venv/
+**/.venv-*/
 
 # Build and coverage output
 **/dist
@@ -30,3 +31,5 @@ Thumbs.db
 
 # Python test caches
 **/.pytest_cache
+
+**/.venv-py313-backup

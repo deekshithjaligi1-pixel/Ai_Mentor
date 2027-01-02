@@ -1,5 +1,6 @@
 from backend.schemas.lessons import (
     ExplainCodeRequest,
+    ExplainCodeResponse,
     Flashcard,
     FlashcardRequest,
     LessonPreferences,
@@ -31,6 +32,7 @@ __all__ = [
     "LessonRequest",
     "SyllabusRequest",
     "ExplainCodeRequest",
+    "ExplainCodeResponse",
     "QuizRequest",
     "QuizQuestion",
     "QuizResponse",

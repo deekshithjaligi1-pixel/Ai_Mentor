@@ -109,6 +109,37 @@ describe("AITranscript", () => {
     expect(screen.queryByRole("region", { name: "learning.transcript" })).toBeNull();
     expect(document.getElementById("panel").hidden).toBe(true);
   });
+  it("sorts transcript cues by their start timestamp", () => {
+    const unsortedCaptions = [
+      { start: 10, end: 20, text: "Second sentence." },
+      { start: 0, end: 10, text: "First sentence." },
+    ];
+
+    renderPanel({ captions: unsortedCaptions });
+
+    const cues = screen
+      .getAllByRole("button")
+      .filter((button) => button.classList.contains("lw-cue"));
+
+    expect(cues[0].textContent).toContain("First sentence.");
+    expect(cues[1].textContent).toContain("Second sentence.");
+  });
+
+  it("excludes transcript cues with invalid timestamps", () => {
+    const invalidCaptions = [
+      { start: 0, end: 10, text: "Valid sentence." },
+      { start: -1, end: 5, text: "Negative start." },
+      { start: 10, end: 5, text: "Invalid duration." },
+      { start: NaN, end: 20, text: "Invalid start." },
+    ];
+
+    renderPanel({ captions: invalidCaptions });
+
+    expect(screen.getByText("Valid sentence.")).toBeTruthy();
+    expect(screen.queryByText("Negative start.")).toBeNull();
+    expect(screen.queryByText("Invalid duration.")).toBeNull();
+    expect(screen.queryByText("Invalid start.")).toBeNull();
+  });
 });
 
 describe("TranscriptToggle", () => {

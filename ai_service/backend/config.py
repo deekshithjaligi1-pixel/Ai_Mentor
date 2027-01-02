@@ -47,6 +47,7 @@ def get_model_config(name: str, default: str) -> str:
 # Required: Primary AI provider
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = get_model_config("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_CHAT_MODEL = get_model_config("GEMINI_CHAT_MODEL", GEMINI_MODEL)
 GEMINI_EXPLAIN_MODEL = get_model_config("GEMINI_EXPLAIN_MODEL", "gemini-3.8-flash")
 
 # Internal authentication for backend requests
@@ -58,6 +59,9 @@ if FFMPEG_TIMEOUT_SECONDS < 1:
     raise ValueError("FFMPEG_TIMEOUT_SECONDS must be positive")
 
 LLM_TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "60") or "60")
+CHAT_TIMEOUT_MS = int(os.getenv("CHAT_TIMEOUT_MS", "20000") or "20000")
+if CHAT_TIMEOUT_MS < 1:
+    raise ValueError("CHAT_TIMEOUT_MS must be positive")
 # Grace period for active jobs during service shutdown
 try:
     JOB_SHUTDOWN_GRACE_PERIOD_SECONDS = float(os.getenv("JOB_SHUTDOWN_GRACE_PERIOD_SECONDS", "30"))
@@ -71,6 +75,37 @@ if not math.isfinite(JOB_SHUTDOWN_GRACE_PERIOD_SECONDS) or JOB_SHUTDOWN_GRACE_PE
 
 # Maximum concurrent lesson-generation jobs
 MAX_ACTIVE_LESSON_JOBS = int(os.getenv("MAX_ACTIVE_LESSON_JOBS", "2") or "2")
+MAX_CONCURRENT_AI_CALLS = int(os.getenv("MAX_CONCURRENT_AI_CALLS", "4") or "4")
+if MAX_CONCURRENT_AI_CALLS < 1:
+    raise ValueError("MAX_CONCURRENT_AI_CALLS must be positive")
+
+# Distributed AI request rate limits (shared across AI service instances).
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0").strip()
+
+AI_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("AI_RATE_LIMIT_WINDOW_SECONDS", "60"))
+AI_INTERACTIVE_RATE_LIMIT = int(os.getenv("AI_INTERACTIVE_RATE_LIMIT", "30"))
+AI_LESSON_RATE_LIMIT = int(os.getenv("AI_LESSON_RATE_LIMIT", "5"))
+
+for setting_name, setting_value in (
+    ("AI_RATE_LIMIT_WINDOW_SECONDS", AI_RATE_LIMIT_WINDOW_SECONDS),
+    ("AI_INTERACTIVE_RATE_LIMIT", AI_INTERACTIVE_RATE_LIMIT),
+    ("AI_LESSON_RATE_LIMIT", AI_LESSON_RATE_LIMIT),
+):
+    if setting_value < 1:
+        raise ValueError(f"{setting_name} must be a positive integer.")
+
+if not REDIS_URL:
+    raise ValueError("REDIS_URL must not be empty.")
+
+# Stable generation revision included in lesson cache keys.
+# Defaults to "1". Bump this value whenever lesson prompts, models, or
+# generation settings change so stale cached lessons are not reused.
+# Do not use timestamps or per-request randomness.
+DEFAULT_LESSON_CACHE_REVISION = "1"
+LESSON_CACHE_REVISION = (
+    os.getenv("LESSON_CACHE_REVISION", DEFAULT_LESSON_CACHE_REVISION).strip()
+    or DEFAULT_LESSON_CACHE_REVISION
+)
 
 # Suggested Retry-After delay (in seconds) for active job status polling
 try:

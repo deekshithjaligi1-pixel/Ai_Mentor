@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   MoreVertical,
   Scale,
+  CheckCircle2,
 } from "lucide-react";
 import FloatingAssistant from "../components/common/FloatingAssistant";
 import Modal from "../components/common/Modal";
@@ -553,6 +554,28 @@ const DiscussionsPage = () => {
       setEditReplyText("");
     } catch (err) {
       console.error("Edit reply error:", err);
+    }
+  };
+
+  const handleAcceptAnswer = async (postId, replyId) => {
+    try {
+      const res = await fetch(`/api/community/${postId}/accept-answer`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({ replyId }),
+      });
+      if (!res.ok) throw new Error();
+      const updated = await res.json();
+
+      if (activeView === "courseCommunity") {
+        if (selectedCourse) {
+          setPanelPosts((prev) => prev.map((p) => (p.id === postId ? updated : p)));
+        } else {
+          setCoursePosts((prev) => prev.map((p) => (p.id === postId ? updated : p)));
+        }
+      }
+    } catch (err) {
+      console.error("Accept answer error:", err);
     }
   };
 
@@ -1214,6 +1237,12 @@ const DiscussionsPage = () => {
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3867D6] text-white truncate max-w-35">
                                   {courseNameForPost(post)}
                                 </span>
+                                {post.acceptedReplyId && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Answered
+                                  </span>
+                                )}
                               </div>
                               <span className="text-xs text-muted">
                                 {getRelativeTime(post.createdAt)}
@@ -1504,6 +1533,12 @@ const DiscussionsPage = () => {
                                       <Users className="w-2.5 h-2.5" />
                                       {courseNameForPost(post)}
                                     </span>
+                                    {post.acceptedReplyId && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        Answered
+                                      </span>
+                                    )}
                                     <span className="text-[11px] text-muted">
                                       {getRelativeTime(post.createdAt)}
                                     </span>
@@ -1716,164 +1751,206 @@ const DiscussionsPage = () => {
                                   <div className="mt-3 space-y-2 border-l-2 border-border pl-3">
                                     {post.replies
                                       .filter((r) => isAdmin || !r.hidden)
-                                      .map((r) => (
-                                        <div
-                                          key={r.id}
-                                          data-reply-id={r.id}
-                                          data-parent-post-id={post.id}
-                                          className="flex items-start gap-2 group/panelreply"
-                                        >
-                                          <Avatar
-                                            src={
-                                              r.userAvatar ||
-                                              (String(r.userId) === String(user?.id)
-                                                ? user?.avatar_url
-                                                : null)
-                                            }
-                                            name={r.userName}
-                                            size="w-6 h-6"
-                                            isGoogle={r.isGoogleUser}
-                                            googleId={r.googleId}
-                                          />
-                                          <div className="flex-1">
-                                            <div className="flex items-center gap-1">
-                                              <span className="text-xs font-medium text-main">
-                                                {r.userName || "Unknown"}
-                                              </span>
-                                              <span className="text-[10px] text-muted ml-1">
-                                                {getRelativeTime(r.createdAt)}
-                                              </span>
-                                              {r.edited && (
-                                                <span className="text-[9px] text-muted italic">
-                                                  (edited)
+                                      .slice()
+                                      .sort((a, b) => {
+                                        if (a.id === post.acceptedReplyId) return -1;
+                                        if (b.id === post.acceptedReplyId) return 1;
+                                        return 0;
+                                      })
+                                      .map((r) => {
+                                        const isAccepted = post.acceptedReplyId === r.id;
+                                        const canAccept =
+                                          post.type === "course" &&
+                                          (String(post.userId) === String(user?.id) || isAdmin);
+
+                                        return (
+                                          <div
+                                            key={r.id}
+                                            data-reply-id={r.id}
+                                            data-parent-post-id={post.id}
+                                            className={`flex items-start gap-2 group/panelreply rounded-lg p-2 ${
+                                              isAccepted
+                                                ? "bg-emerald-500/10 border border-emerald-500/30"
+                                                : ""
+                                            }`}
+                                          >
+                                            <Avatar
+                                              src={
+                                                r.userAvatar ||
+                                                (String(r.userId) === String(user?.id)
+                                                  ? user?.avatar_url
+                                                  : null)
+                                              }
+                                              name={r.userName}
+                                              size="w-6 h-6"
+                                              isGoogle={r.isGoogleUser}
+                                              googleId={r.googleId}
+                                            />
+                                            <div className="flex-1">
+                                              <div className="flex items-center gap-1 flex-wrap">
+                                                <span className="text-xs font-medium text-main">
+                                                  {r.userName || "Unknown"}
                                                 </span>
-                                              )}
-                                              {isAdmin && r.hidden && (
-                                                <>
-                                                  <span className="text-[9px] text-yellow-500">
-                                                    Hidden
+                                                <span className="text-[10px] text-muted ml-1">
+                                                  {getRelativeTime(r.createdAt)}
+                                                </span>
+                                                {r.edited && (
+                                                  <span className="text-[9px] text-muted italic">
+                                                    (edited)
                                                   </span>
+                                                )}
+                                                {isAccepted && (
+                                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/20 text-emerald-500 ml-1">
+                                                    <CheckCircle2 className="w-3 h-3" />
+                                                    Accepted Answer
+                                                  </span>
+                                                )}
+                                                {canAccept && (
                                                   <button
                                                     onClick={(e) => {
                                                       e.stopPropagation();
-                                                      handleUnhide(post.id, r.id);
+                                                      handleAcceptAnswer(post.id, r.id);
                                                     }}
-                                                    className="px-1.5 py-0.5 text-[9px] rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition-colors"
+                                                    className="text-[11px] font-medium text-emerald-500 hover:underline ml-2"
                                                   >
-                                                    Unhide
+                                                    {isAccepted ? "Unaccept" : "Accept Answer"}
                                                   </button>
-                                                </>
-                                              )}
-                                              {/* Three dots menu for all users */}
-                                              <div className="relative inline-block">
-                                                <button
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setOpenDropdown(
-                                                      openDropdown === `reply-${r.id}`
-                                                        ? null
-                                                        : `reply-${r.id}`,
-                                                    );
-                                                  }}
-                                                  className="text-muted hover:text-[#3867D6] transition-all p-0.5 ml-1"
-                                                  title="More options"
-                                                >
-                                                  <MoreVertical className="w-2.5 h-2.5" />
-                                                </button>
-                                                {/* Dropdown Menu */}
-                                                {openDropdown === `reply-${r.id}` && (
-                                                  <div className="absolute left-0 top-full mt-1 bg-card border border-border rounded-lg shadow-lg py-1 z-10 min-w-30">
-                                                    {r.userId === user?.id ? (
-                                                      <>
-                                                        {/* Edit and Delete options for reply owner */}
+                                                )}
+                                                {isAdmin && r.hidden && (
+                                                  <>
+                                                    <span className="text-[9px] text-yellow-500">
+                                                      Hidden
+                                                    </span>
+                                                    <button
+                                                      onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleUnhide(post.id, r.id);
+                                                      }}
+                                                      className="px-1.5 py-0.5 text-[9px] rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition-colors"
+                                                    >
+                                                      Unhide
+                                                    </button>
+                                                  </>
+                                                )}
+                                                {/* Three dots menu for all users */}
+                                                <div className="relative inline-block">
+                                                  <button
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      setOpenDropdown(
+                                                        openDropdown === `reply-${r.id}`
+                                                          ? null
+                                                          : `reply-${r.id}`,
+                                                      );
+                                                    }}
+                                                    className="text-muted hover:text-[#3867D6] transition-all p-0.5 ml-1"
+                                                    title="More options"
+                                                  >
+                                                    <MoreVertical className="w-2.5 h-2.5" />
+                                                  </button>
+                                                  {/* Dropdown Menu */}
+                                                  {openDropdown === `reply-${r.id}` && (
+                                                    <div className="absolute left-0 top-full mt-1 bg-card border border-border rounded-lg shadow-lg py-1 z-10 min-w-30">
+                                                      {r.userId === user?.id ? (
+                                                        <>
+                                                          {/* Edit and Delete options for reply owner */}
+                                                          <button
+                                                            onClick={(e) => {
+                                                              e.stopPropagation();
+                                                              setEditingReply({
+                                                                postId: post.id,
+                                                                replyId: r.id,
+                                                              });
+                                                              setEditReplyText(r.text);
+                                                              setOpenDropdown(null);
+                                                            }}
+                                                            className="w-full px-3 py-2 text-left text-xs text-main hover:bg-surface-light transition-colors flex items-center gap-2"
+                                                          >
+                                                            <Edit className="w-3 h-3" />
+                                                            Edit
+                                                          </button>
+                                                          <button
+                                                            onClick={(e) => {
+                                                              e.stopPropagation();
+                                                              handleDeleteReply(post.id, r.id);
+                                                              setOpenDropdown(null);
+                                                            }}
+                                                            className="w-full px-3 py-2 text-left text-xs text-red-400 hover:bg-surface-light transition-colors flex items-center gap-2"
+                                                          >
+                                                            <Trash2 className="w-3 h-3" />
+                                                            Delete
+                                                          </button>
+                                                        </>
+                                                      ) : (
+                                                        /* Report option for other users */
                                                         <button
                                                           onClick={(e) => {
                                                             e.stopPropagation();
-                                                            setEditingReply({
+                                                            setReportModal({
+                                                              open: true,
                                                               postId: post.id,
                                                               replyId: r.id,
                                                             });
-                                                            setEditReplyText(r.text);
                                                             setOpenDropdown(null);
                                                           }}
                                                           className="w-full px-3 py-2 text-left text-xs text-main hover:bg-surface-light transition-colors flex items-center gap-2"
                                                         >
-                                                          <Edit className="w-3 h-3" />
-                                                          Edit
+                                                          <Flag className="w-3 h-3" />
+                                                          Report
                                                         </button>
-                                                        <button
-                                                          onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            handleDeleteReply(post.id, r.id);
-                                                            setOpenDropdown(null);
-                                                          }}
-                                                          className="w-full px-3 py-2 text-left text-xs text-red-400 hover:bg-surface-light transition-colors flex items-center gap-2"
-                                                        >
-                                                          <Trash2 className="w-3 h-3" />
-                                                          Delete
-                                                        </button>
-                                                      </>
-                                                    ) : (
-                                                      /* Report option for other users */
-                                                      <button
-                                                        onClick={(e) => {
-                                                          e.stopPropagation();
-                                                          setReportModal({
-                                                            open: true,
-                                                            postId: post.id,
-                                                            replyId: r.id,
-                                                          });
-                                                          setOpenDropdown(null);
-                                                        }}
-                                                        className="w-full px-3 py-2 text-left text-xs text-main hover:bg-surface-light transition-colors flex items-center gap-2"
-                                                      >
-                                                        <Flag className="w-3 h-3" />
-                                                        Report
-                                                      </button>
-                                                    )}
-                                                  </div>
-                                                )}
-                                              </div>
-                                            </div>
-                                            {editingReply.postId === post.id &&
-                                            editingReply.replyId === r.id ? (
-                                              <div className="mt-1">
-                                                <input
-                                                  type="text"
-                                                  value={editReplyText}
-                                                  onChange={(e) => setEditReplyText(e.target.value)}
-                                                  className="w-full px-2 py-1 text-xs bg-surface-light border border-border-light rounded focus:outline-none focus:ring-1 focus:ring-[#3867D6]"
-                                                  autoFocus
-                                                />
-                                                <div className="flex gap-1 mt-1">
-                                                  <button
-                                                    onClick={() =>
-                                                      handleEditReply(post.id, r.id, editReplyText)
-                                                    }
-                                                    className="px-2 py-0.5 text-[10px] bg-[#3867D6] hover:bg-[#315BC0] rounded"
-                                                  >
-                                                    Save
-                                                  </button>
-                                                  <button
-                                                    onClick={() => {
-                                                      setEditingReply({
-                                                        postId: null,
-                                                        replyId: null,
-                                                      });
-                                                      setEditReplyText("");
-                                                    }}
-                                                    className="px-2 py-0.5 text-[10px] bg-surface-light hover:bg-surface-lighter rounded"
-                                                  >
-                                                    Cancel
-                                                  </button>
+                                                      )}
+                                                    </div>
+                                                  )}
                                                 </div>
                                               </div>
-                                            ) : (
-                                              <p className="text-xs text-muted mt-0.5">{r.text}</p>
-                                            )}
+                                              {editingReply.postId === post.id &&
+                                              editingReply.replyId === r.id ? (
+                                                <div className="mt-1">
+                                                  <input
+                                                    type="text"
+                                                    value={editReplyText}
+                                                    onChange={(e) =>
+                                                      setEditReplyText(e.target.value)
+                                                    }
+                                                    className="w-full px-2 py-1 text-xs bg-surface-light border border-border-light rounded focus:outline-none focus:ring-1 focus:ring-[#3867D6]"
+                                                    autoFocus
+                                                  />
+                                                  <div className="flex gap-1 mt-1">
+                                                    <button
+                                                      onClick={() =>
+                                                        handleEditReply(
+                                                          post.id,
+                                                          r.id,
+                                                          editReplyText,
+                                                        )
+                                                      }
+                                                      className="px-2 py-0.5 text-[10px] bg-[#3867D6] hover:bg-[#315BC0] rounded"
+                                                    >
+                                                      Save
+                                                    </button>
+                                                    <button
+                                                      onClick={() => {
+                                                        setEditingReply({
+                                                          postId: null,
+                                                          replyId: null,
+                                                        });
+                                                        setEditReplyText("");
+                                                      }}
+                                                      className="px-2 py-0.5 text-[10px] bg-surface-light hover:bg-surface-lighter rounded"
+                                                    >
+                                                      Cancel
+                                                    </button>
+                                                  </div>
+                                                </div>
+                                              ) : (
+                                                <p className="text-xs text-muted mt-0.5">
+                                                  {r.text}
+                                                </p>
+                                              )}
+                                            </div>
                                           </div>
-                                        </div>
-                                      ))}
+                                        );
+                                      })}
                                   </div>
                                 )}
                               </div>

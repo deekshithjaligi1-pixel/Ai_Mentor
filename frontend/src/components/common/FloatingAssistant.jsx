@@ -9,11 +9,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import axios from "axios";
 import { OPEN_ASSISTANT_EVENT } from "../dashboard/QuickActions";
 import { buildChatHistory } from "../../service/chatHistory.js";
+import { createEventParser } from "../../../../shared/sse.mjs";
 
 const ANCHOR_KEY = "floatingAssistantAnchor";
 const EDGE_GAP = 16;
@@ -66,6 +67,7 @@ const localizeControllerReply = (data, t) => {
 const FloatingAssistant = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -140,51 +142,140 @@ const FloatingAssistant = () => {
     setIsMinimized(false);
   };
 
-  const sendMessage = async () => {
-    const message = input.trim();
+  const sendMessage = async (messageOverride, isRetry = false, retryHistory) => {
+    const message = (messageOverride ?? input).trim();
     if (!message || requestInFlight.current) return;
     requestInFlight.current = true;
-    const history = buildChatHistory(messages);
+    const history = retryHistory || buildChatHistory(messages);
     setLoading(true);
-    setMessages((previous) => [...previous, { sender: "user", text: message }]);
-    setInput("");
+    if (!isRetry) {
+      setMessages((previous) => [...previous, { sender: "user", text: message }]);
+      setInput("");
+    }
 
+    let hasBubble = false;
+    const updateBubble = (bubble) => {
+      const replace = hasBubble;
+      hasBubble = true;
+      setMessages((previous) => [...(replace ? previous.slice(0, -1) : previous), bubble]);
+    };
     try {
       const token = localStorage.getItem("token");
-      const { data } = await axios.post(
-        "/api/assistant/chat",
-        { message, history },
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      setMessages((previous) => [
-        ...previous,
-        {
-          sender: "assistant",
-          text: data.error
-            ? t(`assistant.errors.${data.error}`, { defaultValue: t("assistant.errors.generic") })
-            : data.replyKey
-              ? localizeControllerReply(data, t)
-              : typeof data.reply === "string"
-                ? data.reply
-                : JSON.stringify(data.reply),
-          route: data.route || null,
-          lessonId: data.lessonId || null,
-          isError: Boolean(data.error),
-        },
-      ]);
+      let streamed = "";
+      let received = 0;
+      let finalData;
+      let streamError;
+      let parse = createEventParser();
+      const consume = (text) => {
+        if (typeof text !== "string" || text.length <= received) return;
+        const chunk = text.slice(received);
+        received = text.length;
+        try {
+          for (const { name, data } of parse(chunk)) {
+            if (name === "delta" && typeof data.text === "string") {
+              streamed += data.text;
+              updateBubble({ sender: "assistant", text: streamed });
+            } else if (name === "done") {
+              finalData = data;
+            } else if (name === "reset") {
+              streamed = "";
+              finalData = undefined;
+              streamError = undefined;
+              if (hasBubble) {
+                setMessages((previous) => previous.slice(0, -1));
+                hasBubble = false;
+              }
+            } else if (name === "error") {
+              streamError = data.category || "generic";
+            }
+          }
+        } catch {
+          streamError = "generic";
+        }
+      };
+      const courseId = location.pathname.match(/^\/learning\/(\d+)(?:\/|$)/)?.[1];
+      const send = () =>
+        axios.post(
+          "/api/assistant/chat",
+          { message, history, ...(courseId ? { courseId: Number(courseId) } : {}) },
+          {
+            headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+            onDownloadProgress: (progress) => {
+              const target = progress.event?.target;
+              if (
+                target?.responseText &&
+                target.getResponseHeader?.("content-type")?.includes("text/event-stream")
+              ) {
+                consume(target.responseText);
+              }
+            },
+          },
+        );
+      let response;
+      let retried = false;
+      const restart = () => {
+        retried = true;
+        if (hasBubble) {
+          setMessages((previous) => previous.slice(0, -1));
+          hasBubble = false;
+        }
+        streamed = "";
+        received = 0;
+        parse = createEventParser();
+        streamError = undefined;
+        finalData = undefined;
+      };
+      try {
+        response = await send();
+      } catch (error) {
+        // Restart once, discarding any incomplete reply.
+        if (error.code !== "ERR_NETWORK") throw error;
+        restart();
+        response = await send();
+      }
+      if (typeof response.data === "string") consume(response.data);
+      if (streamError === "network" && !retried) {
+        restart();
+        response = await send();
+        if (typeof response.data === "string") consume(response.data);
+      }
+      const data = finalData || (streamError ? { error: streamError } : response.data);
+      if (!data || typeof data === "string") throw new Error("Incomplete stream");
+      const retryable = ["network", "timeout", "unavailable"].includes(data.error);
+      updateBubble({
+        sender: "assistant",
+        text: data.error
+          ? t(`assistant.errors.${data.error}`, { defaultValue: t("assistant.errors.generic") })
+          : data.replyKey
+            ? localizeControllerReply(data, t)
+            : typeof data.reply === "string"
+              ? data.reply
+              : JSON.stringify(data.reply),
+        route: data.route || null,
+        lessonId: data.lessonId || null,
+        sources: Array.isArray(data.sources) ? data.sources : [],
+        sourceCourseId: data.sourceCourseId || null,
+        isError: Boolean(data.error),
+        retryMessage: retryable ? message : null,
+        retryHistory: retryable ? history : null,
+      });
     } catch (error) {
-      setMessages((previous) => [
-        ...previous,
-        {
-          sender: "assistant",
-          text: error?.response?.data?.error
-            ? t(`assistant.errors.${error.response.data.error}`, {
+      const failure = error?.response?.data;
+      const unavailable =
+        failure?.code === "AI_PROVIDER_UNAVAILABLE" || error?.response?.status === 503;
+      updateBubble({
+        sender: "assistant",
+        text: unavailable
+          ? t("assistant.errors.unavailable")
+          : failure?.error
+            ? t(`assistant.errors.${failure.error}`, {
                 defaultValue: t("assistant.errors.generic"),
               })
             : t("assistant.errors.generic"),
-          isError: true,
-        },
-      ]);
+        isError: true,
+        retryMessage: unavailable ? message : null,
+        retryHistory: unavailable ? history : null,
+      });
     } finally {
       requestInFlight.current = false;
       setLoading(false);
@@ -424,6 +515,33 @@ const FloatingAssistant = () => {
                       }`}
                     >
                       <p className="whitespace-pre-wrap">{message.text}</p>
+                      {message.sourceCourseId &&
+                        message.sources?.map((source) => (
+                          <button
+                            key={source.lessonId}
+                            type="button"
+                            onClick={() =>
+                              navigate(`/learning/${message.sourceCourseId}`, {
+                                state: { lessonId: source.lessonId },
+                              })
+                            }
+                            className="mt-2 block text-left text-xs font-semibold text-blue-600 underline dark:text-blue-300"
+                          >
+                            Lesson source: {source.title}
+                          </button>
+                        ))}
+                      {message.retryMessage && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            sendMessage(message.retryMessage, true, message.retryHistory)
+                          }
+                          disabled={loading}
+                          className="mt-2 text-xs font-semibold text-[#3867D6] underline underline-offset-2 disabled:opacity-50"
+                        >
+                          {t("common.retry", { defaultValue: "Try again" })}
+                        </button>
+                      )}
                       {message.route && (
                         <button
                           type="button"
@@ -474,7 +592,7 @@ const FloatingAssistant = () => {
                   />
                   <button
                     type="button"
-                    onClick={sendMessage}
+                    onClick={() => sendMessage()}
                     disabled={loading || !input.trim()}
                     className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#3867D6] text-white transition hover:bg-[#315BC0] disabled:cursor-not-allowed disabled:opacity-45"
                     aria-label="Send message"

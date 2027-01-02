@@ -1,11 +1,15 @@
-import { apiFetch as fetch } from "../lib/api";
+import API_BASE_URL, {
+  apiFetch as fetch,
+  addCourseToWishlist,
+  fetchAllSavedCourseIds,
+  removeCourseFromWishlist,
+} from "../lib/api";
 import React, { useEffect, useRef, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import Header from "../components/Header";
 import { useAuth } from "../context/AuthContext";
-import API_BASE_URL from "../lib/api";
-import { Play, ChevronDown, ChevronUp, X, Bookmark } from "lucide-react";
+import { AlertTriangle, Play, ChevronDown, ChevronUp, X, Bookmark } from "lucide-react";
 import toast from "react-hot-toast";
 import { getErrorMessage } from "../lib/errorHandling.js";
 import { loadRazorpayScript } from "../lib/loadRazorPay";
@@ -53,6 +57,7 @@ export default function CoursePreview() {
   const [learningData, setLearningData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [isUnavailable, setIsUnavailable] = useState(false);
   const [isPurchasing, setIsPurchasing] = useState(false);
   // module collapse
   const [openModules, setOpenModules] = useState({});
@@ -117,11 +122,16 @@ export default function CoursePreview() {
     const fetchAll = async () => {
       setLoading(true);
       setError(null);
+      setIsUnavailable(false);
+      const token = localStorage.getItem("token");
+      const savedIdsPromise = token
+        ? fetchAllSavedCourseIds().catch(() => [])
+        : Promise.resolve([]);
+
       try {
         const metaUrl = `${API_BASE_URL}/api/courses/${courseId}`;
         const learnUrl = `${API_BASE_URL}/api/courses/${courseId}/learning`;
-        const token = localStorage.getItem("token");
-        const [metaRes, learnRes, feedbackRes, wishlistRes] = await Promise.all([
+        const [metaRes, learnRes, feedbackRes, savedIds] = await Promise.all([
           fetch(metaUrl),
           fetch(learnUrl, {
             headers: {
@@ -129,13 +139,19 @@ export default function CoursePreview() {
             },
           }),
           getCourseFeedback(courseId).catch(() => null),
-          fetch(`${API_BASE_URL}/api/courses/wishlist`, {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          }).catch(() => null),
+          savedIdsPromise,
         ]);
-        if (!metaRes.ok) throw new Error("Failed to fetch course meta");
+        if (!metaRes.ok) {
+          const unavailableError = new Error(
+            metaRes.status === 403
+              ? "This course is currently unavailable."
+              : metaRes.status === 404
+                ? "Course not found or no longer available."
+                : "Failed to fetch course meta",
+          );
+          unavailableError.isUnavailable = metaRes.status === 403 || metaRes.status === 404;
+          throw unavailableError;
+        }
         if (learnRes.status === 401) {
           throw new Error("Please login to access course content");
         }
@@ -148,12 +164,8 @@ export default function CoursePreview() {
           setCourseMeta(meta || {});
           setLearningData(learning || {});
           setFeedbackStats(feedbackRes);
-          const wishlistData = wishlistRes?.ok ? await wishlistRes.json() : null;
-
-          setIsSaved(
-            Array.isArray(wishlistData?.courses) &&
-              wishlistData.courses.some((course) => String(course.id) === String(courseId)),
-          );
+          setIsSaved(Array.isArray(savedIds) && savedIds.includes(String(courseId)));
+          // init module open state
           const mods = Array.isArray(learning?.modules)
             ? learning.modules
             : Array.isArray(meta?.modules)
@@ -199,9 +211,14 @@ export default function CoursePreview() {
           setTrustSrc(trustCandidatesRef.current[0] || "/AI_Tutor_New_UI/Course_Preview/US.png");
         }
       } catch (err) {
+        const savedIds = await savedIdsPromise;
         if (!cancelled) {
           console.error(err);
-          setError("Failed to load course details. Try reloading.");
+          setIsSaved(Array.isArray(savedIds) && savedIds.includes(String(courseId)));
+          setIsUnavailable(Boolean(err?.isUnavailable));
+          setError(
+            err?.isUnavailable ? err.message : "Failed to load course details. Try reloading.",
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -299,31 +316,25 @@ export default function CoursePreview() {
       navigate("/login");
       return;
     }
+    if (isSaving) return;
 
     try {
       setIsSaving(true);
-      const token = localStorage.getItem("token");
-      const response = await fetch(`${API_BASE_URL}/api/courses/wishlist/${courseId}`, {
-        method: isSaved ? "DELETE" : "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const result = isSaved
+        ? await removeCourseFromWishlist(courseId)
+        : await addCourseToWishlist(courseId);
 
-      if (!response.ok) {
-        throw new Error("Could not update saved course");
-      }
-
-      setIsSaved(!isSaved);
-      toast.success(isSaved ? "Course removed from saved courses" : "Course saved successfully");
+      const nextSaved = result?.isSaved !== undefined ? Boolean(result.isSaved) : !isSaved;
+      setIsSaved(nextSaved);
+      toast.success(nextSaved ? "Course saved successfully" : "Course removed from saved courses");
     } catch (err) {
       console.error("Wishlist update failed:", err);
-      toast.error("Could not update saved course. Please try again.");
+      toast.error(err?.message || "Could not update saved course. Please try again.");
     } finally {
       setIsSaving(false);
     }
   };
-
+  // image error handlers: cycle through candidates
   const handleHeroError = () => {
     const candidates = heroCandidatesRef.current || [];
     const nextIndex = heroIndexRef.current + 1;
@@ -578,8 +589,8 @@ export default function CoursePreview() {
       const rzp = new window.Razorpay(options);
       rzp.on("payment.failed", function (response) {
         razorpayModalOpen.current = false;
-        console.log(
-          `[Payment] ❌ FAILED | Code: ${response.error.code} | Reason: ${response.error.description} | OrderId: ${response.error.metadata?.order_id}`,
+        console.error(
+          `[Payment] FAILED | Code: ${response.error.code} | Reason: ${response.error.description} | OrderId: ${response.error.metadata?.order_id}`,
         );
         toast.error("Payment failed: " + response.error.description);
         setIsPurchasing(false);
@@ -599,12 +610,45 @@ export default function CoursePreview() {
   }
   if (error || (!courseMeta && !learningData)) {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center">
-        <div className="text-center p-6">
-          <h2 className="text-2xl font-semibold text-red-600 mb-2">
-            {error || "Course not found"}
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-4">
+        <div
+          role="alert"
+          className="text-center p-8 max-w-md rounded-2xl border border-border bg-card shadow-sm"
+        >
+          <AlertTriangle className="h-10 w-10 text-amber-500 mx-auto mb-3" aria-hidden="true" />
+          <h2 className="text-2xl font-semibold text-main mb-2">
+            {isUnavailable ? "Course Unavailable" : error || "Course not found"}
           </h2>
-          <p className="text-muted">Please check the course ID or try again later.</p>
+          <p className="text-sm text-muted">
+            {isUnavailable
+              ? error ||
+                "This course may have been unpublished, deleted, or is no longer accessible."
+              : "Please check the course ID or try again later."}
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {isUnavailable && isSaved && (
+              <button
+                type="button"
+                onClick={handleToggleSave}
+                disabled={isSaving}
+                className="rounded-xl border border-red-500/40 px-4 py-2 text-sm font-semibold text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+              >
+                {isSaving ? "Removing..." : "Remove from Saved"}
+              </button>
+            )}
+            <Link
+              to="/saved-courses"
+              className="rounded-xl border border-border px-4 py-2 text-sm font-semibold text-main hover:bg-canvas-alt"
+            >
+              Saved Courses
+            </Link>
+            <Link
+              to="/courses"
+              className="rounded-xl bg-[#3867D6] px-4 py-2 text-sm font-semibold text-white hover:bg-[#315BC0]"
+            >
+              Browse Courses
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -1102,6 +1146,7 @@ export default function CoursePreview() {
                 type="button"
                 onClick={handleToggleSave}
                 disabled={isSaving}
+                aria-pressed={isSaved}
                 className="w-full border border-border text-main font-semibold py-3 rounded-lg mb-3 hover:bg-canvas-alt disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 <Bookmark className={`w-5 h-5 ${isSaved ? "fill-current" : ""}`} />

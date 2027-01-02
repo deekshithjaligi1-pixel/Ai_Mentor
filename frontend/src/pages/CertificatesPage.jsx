@@ -1,7 +1,7 @@
 import { apiFetch as fetch } from "../lib/api";
 import React, { useState, useEffect, useCallback } from "react";
 import { Helmet } from "react-helmet-async";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Award,
   Download,
@@ -13,6 +13,14 @@ import {
   Eye,
   X,
   Sparkles,
+  Copy,
+  Check,
+  Share2,
+  ShieldCheck,
+  ShieldAlert,
+  AlertTriangle,
+  Search,
+  ExternalLink,
 } from "lucide-react";
 import API_BASE_URL from "../lib/api";
 import { useAuth } from "../context/AuthContext";
@@ -22,12 +30,14 @@ import LoadingSpinner from "../components/common/LoadingSpinner";
 import ErrorState from "../components/common/ErrorState";
 import { getErrorMessage } from "../lib/errorHandling.js";
 
-const CertificatesPage = () => {
+const CertificatesPage = ({ verifyMode = false }) => {
   const { user } = useAuth();
   const { t } = useTranslation();
+  const { certificateId: routeCertificateId } = useParams();
+  const navigate = useNavigate();
 
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!verifyMode);
   const [loadError, setLoadError] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -35,6 +45,100 @@ const CertificatesPage = () => {
   const [certificateName, setCertificateName] = useState("");
   const [selectedCourse, setSelectedCourse] = useState(null);
   const [nameError, setNameError] = useState("");
+
+  // Public verification state
+  const [verifyInput, setVerifyInput] = useState(routeCertificateId || "");
+  const [verifyLoading, setVerifyLoading] = useState(Boolean(verifyMode && routeCertificateId));
+  const [verifyError, setVerifyError] = useState(false);
+  const [verifyResult, setVerifyResult] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
+
+  const getCanonicalVerificationUrl = (certId) =>
+    `${window.location.origin}/verify-certificate/${encodeURIComponent(certId)}`;
+
+  const handleCopyVerificationUrl = async (certId) => {
+    if (!certId) return;
+    const url = getCanonicalVerificationUrl(certId);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedId(certId);
+      window.setTimeout(() => setCopiedId((prev) => (prev === certId ? null : prev)), 2500);
+    } catch {
+      // Fallback ignored silently if clipboard is unavailable
+    }
+  };
+
+  const handleShareVerificationUrl = async (certId, courseTitle) => {
+    if (!certId) return;
+    const url = getCanonicalVerificationUrl(certId);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Certificate Verification - ${courseTitle || "UptoSkills"}`,
+          text: `Verify this UptoSkills course completion certificate (${certId})`,
+          url,
+        });
+        return;
+      } catch {
+        // User cancelled or share failed; fall back to copy
+      }
+    }
+    await handleCopyVerificationUrl(certId);
+  };
+
+  const fetchVerification = useCallback(async (idToVerify) => {
+    const trimmed = (idToVerify || "").trim();
+    if (!trimmed) {
+      setVerifyResult(null);
+      setVerifyLoading(false);
+      setVerifyError(false);
+      return;
+    }
+
+    setVerifyLoading(true);
+    setVerifyError(false);
+    setVerifyResult(null);
+
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/certificate/verify/${encodeURIComponent(trimmed)}`,
+      );
+      const json = await res.json().catch(() => null);
+
+      if (res.status === 404 || json?.status === "invalid") {
+        setVerifyResult({
+          status: "invalid",
+          valid: false,
+          certificateId: trimmed,
+          message: json?.message || "Certificate not found or invalid.",
+        });
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(json?.message || "Verification request failed");
+      }
+
+      setVerifyResult(json);
+    } catch (err) {
+      console.error("Certificate verification error:", err);
+      setVerifyError(true);
+    } finally {
+      setVerifyLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!verifyMode) return;
+    setVerifyInput(routeCertificateId || "");
+    if (routeCertificateId) {
+      fetchVerification(routeCertificateId);
+    } else {
+      setVerifyResult(null);
+      setVerifyLoading(false);
+      setVerifyError(false);
+    }
+  }, [verifyMode, routeCertificateId, fetchVerification]);
 
   const handleClosePreview = useCallback((e) => {
     if (e.key === "Escape") {
@@ -84,12 +188,13 @@ const CertificatesPage = () => {
   }, []);
 
   useEffect(() => {
+    if (verifyMode) return;
     if (user) {
       fetchCertificates();
     } else {
       setLoading(false);
     }
-  }, [user, fetchCertificates]);
+  }, [verifyMode, user, fetchCertificates]);
 
   const handleDownload = async () => {
     try {
@@ -170,6 +275,261 @@ const CertificatesPage = () => {
   };
 
   const courses = data?.courses || [];
+
+  if (verifyMode) {
+    const handleVerifySubmit = (e) => {
+      e.preventDefault();
+      const trimmed = verifyInput.trim();
+      if (!trimmed) return;
+      navigate(`/verify-certificate/${encodeURIComponent(trimmed)}`);
+    };
+
+    const formatVerificationDate = (value) => {
+      if (!value) return "Unavailable";
+      const parsed = new Date(value);
+      if (Number.isNaN(parsed.getTime())) return "Unavailable";
+      return parsed.toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
+    };
+
+    return (
+      <main className="min-h-screen bg-canvas-alt px-4 py-10 sm:px-6 lg:px-8">
+        <Helmet>
+          <title>Verify Certificate | UptoSkills</title>
+        </Helmet>
+        <div className="mx-auto max-w-2xl space-y-6">
+          <div className="text-center space-y-2">
+            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-teal-500 text-white shadow-lg">
+              <ShieldCheck className="w-7 h-7" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-[#2D3436] dark:text-white">
+              Certificate Verification
+            </h1>
+            <p className="text-sm text-[#2D3436]/70 dark:text-gray-400">
+              Verify the authenticity of an UptoSkills course completion certificate.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleVerifySubmit}
+            className="bg-white dark:bg-[#2D3436] rounded-2xl p-4 sm:p-5 shadow-md border border-gray-100 dark:border-gray-700 flex flex-col sm:flex-row gap-3"
+          >
+            <label htmlFor="verify-certificate-input" className="sr-only">
+              Certificate ID
+            </label>
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                id="verify-certificate-input"
+                type="text"
+                value={verifyInput}
+                onChange={(e) => setVerifyInput(e.target.value)}
+                placeholder="Enter Certificate ID (e.g. CERT-...)"
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer"
+            >
+              Verify
+            </button>
+          </form>
+
+          {verifyLoading && <LoadingSpinner label="Verifying certificate..." />}
+
+          {!verifyLoading && verifyError && (
+            <ErrorState
+              title="Unable to verify certificate"
+              message="Please check your connection and try again."
+              onRetry={() => fetchVerification(routeCertificateId)}
+              retryLabel="Try again"
+            />
+          )}
+
+          {!verifyLoading && !verifyError && verifyResult?.status === "valid" && (
+            <section
+              aria-label="Valid certificate"
+              className="bg-white dark:bg-[#2D3436] rounded-2xl shadow-lg border-2 border-emerald-400/70 overflow-hidden"
+            >
+              <div className="bg-emerald-50 dark:bg-emerald-950/40 px-6 py-4 flex items-center justify-between gap-3 border-b border-emerald-100 dark:border-emerald-900/50">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+                  <div>
+                    <h2 className="text-base font-bold text-emerald-800 dark:text-emerald-300">
+                      Valid Certificate
+                    </h2>
+                    <p className="text-xs text-emerald-700/80 dark:text-emerald-400/80">
+                      Verified by {verifyResult.issuer || "UptoSkills"}
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-600 text-white">
+                  VERIFIED
+                </span>
+              </div>
+
+              <div className="p-6 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-wider text-gray-400">Recipient</p>
+                    <p className="text-base font-bold text-gray-900 dark:text-white mt-0.5">
+                      {verifyResult.recipientName}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs uppercase tracking-wider text-gray-400">Issued On</p>
+                    <p className="text-base font-semibold text-gray-800 dark:text-gray-200 mt-0.5">
+                      {formatVerificationDate(verifyResult.issuedAt)}
+                    </p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <p className="text-xs uppercase tracking-wider text-gray-400">Course</p>
+                    <p className="text-base font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                      {verifyResult.courseTitle}
+                    </p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <p className="text-xs uppercase tracking-wider text-gray-400">Certificate ID</p>
+                    <p className="text-sm font-mono font-semibold text-gray-700 dark:text-gray-300 mt-0.5 break-all">
+                      {verifyResult.certificateId}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-gray-100 dark:border-gray-700 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyVerificationUrl(verifyResult.certificateId)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
+                  >
+                    {copiedId === verifyResult.certificateId ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-500" />
+                        Copied Link
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" />
+                        Copy Verification URL
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleShareVerificationUrl(
+                        verifyResult.certificateId,
+                        verifyResult.courseTitle,
+                      )
+                    }
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    Share
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {!verifyLoading && !verifyError && verifyResult?.status === "revoked" && (
+            <section
+              aria-label="Revoked certificate"
+              className="bg-white dark:bg-[#2D3436] rounded-2xl shadow-lg border-2 border-amber-400/80 overflow-hidden"
+            >
+              <div className="bg-amber-50 dark:bg-amber-950/40 px-6 py-4 flex items-center justify-between gap-3 border-b border-amber-100 dark:border-amber-900/50">
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle className="w-6 h-6 text-amber-600 dark:text-amber-400" />
+                  <div>
+                    <h2 className="text-base font-bold text-amber-900 dark:text-amber-300">
+                      Certificate Revoked
+                    </h2>
+                    <p className="text-xs text-amber-800/80 dark:text-amber-400/80">
+                      This certificate is no longer valid.
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-600 text-white">
+                  REVOKED
+                </span>
+              </div>
+
+              <div className="p-6 space-y-3">
+                <div>
+                  <p className="text-xs uppercase tracking-wider text-gray-400">Course</p>
+                  <p className="text-base font-semibold text-gray-900 dark:text-white mt-0.5">
+                    {verifyResult.courseTitle}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-wider text-gray-400">Issued On</p>
+                    <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mt-0.5">
+                      {formatVerificationDate(verifyResult.issuedAt)}
+                    </p>
+                  </div>
+                  {verifyResult.revokedAt && (
+                    <div>
+                      <p className="text-xs uppercase tracking-wider text-gray-400">Revoked On</p>
+                      <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mt-0.5">
+                        {formatVerificationDate(verifyResult.revokedAt)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs uppercase tracking-wider text-gray-400">Certificate ID</p>
+                  <p className="text-sm font-mono font-semibold text-gray-700 dark:text-gray-300 mt-0.5 break-all">
+                    {verifyResult.certificateId}
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {!verifyLoading && !verifyError && verifyResult?.status === "invalid" && (
+            <section
+              aria-label="Invalid certificate"
+              className="bg-white dark:bg-[#2D3436] rounded-2xl shadow-lg border-2 border-red-400/70 overflow-hidden"
+            >
+              <div className="bg-red-50 dark:bg-red-950/40 px-6 py-4 flex items-center justify-between gap-3 border-b border-red-100 dark:border-red-900/50">
+                <div className="flex items-center gap-2.5">
+                  <ShieldAlert className="w-6 h-6 text-red-600 dark:text-red-400" />
+                  <div>
+                    <h2 className="text-base font-bold text-red-800 dark:text-red-300">
+                      Invalid Certificate
+                    </h2>
+                    <p className="text-xs text-red-700/80 dark:text-red-400/80">
+                      {verifyResult.message || "We could not verify this certificate identifier."}
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-red-600 text-white">
+                  INVALID
+                </span>
+              </div>
+              <div className="p-6 text-sm text-gray-600 dark:text-gray-300">
+                Please double-check the certificate identifier and try again.
+              </div>
+            </section>
+          )}
+
+          <div className="text-center">
+            <Link
+              to={user ? "/certificates" : "/login"}
+              className="text-sm font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              {user ? "Back to My Certificates" : "Go to Login"}
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (loading) {
     return (
@@ -505,47 +865,78 @@ const CertificatesPage = () => {
 
                   {/* Certificate Info or CTA */}
                   {course.isCompleted ? (
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedCourse(course);
-                          setCertificateName(user?.name || "");
-                          setNameError("");
-                          setShowNameModal(true);
-                        }}
-                        disabled={downloadingId === course.courseId}
-                        className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-amber-500 to-yellow-500 text-white font-semibold rounded-xl hover:from-amber-600 hover:to-yellow-600 disabled:opacity-60 disabled:cursor-wait transition-all shadow-md hover:shadow-lg"
-                      >
-                        {downloadingId === course.courseId ? (
-                          <>
-                            <LoadingSpinner
-                              variant="compact"
-                              light
-                              label="Generating certificate"
-                            />
-                            {t("certificates.generating")}
-                          </>
-                        ) : (
-                          <>
-                            <Download className="w-5 h-5" />
-                            {t("certificates.download")}
-                          </>
-                        )}
-                      </button>
+                    <div className="space-y-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCourse(course);
+                            setCertificateName(user?.name || "");
+                            setNameError("");
+                            setShowNameModal(true);
+                          }}
+                          disabled={downloadingId === course.courseId}
+                          className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-amber-500 to-yellow-500 text-white font-semibold rounded-xl hover:from-amber-600 hover:to-yellow-600 disabled:opacity-60 disabled:cursor-wait transition-all shadow-md hover:shadow-lg"
+                        >
+                          {downloadingId === course.courseId ? (
+                            <>
+                              <LoadingSpinner
+                                variant="compact"
+                                light
+                                label="Generating certificate"
+                              />
+                              {t("certificates.generating")}
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-5 h-5" />
+                              {t("certificates.download")}
+                            </>
+                          )}
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedCourse(course);
-                          setCertificateName(user?.name || "");
-                          setShowPreview(true);
-                        }}
-                        className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-indigo-500 text-indigo-600 dark:text-indigo-400 font-semibold rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-all"
-                      >
-                        <Eye className="w-5 h-5" />
-                        Preview
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCourse(course);
+                            setCertificateName(user?.name || "");
+                            setShowPreview(true);
+                          }}
+                          className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-indigo-500 text-indigo-600 dark:text-indigo-400 font-semibold rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-all"
+                        >
+                          <Eye className="w-5 h-5" />
+                          Preview
+                        </button>
+                      </div>
+
+                      {course.certificateId && (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <Link
+                            to={`/verify-certificate/${encodeURIComponent(course.certificateId)}`}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Verify Certificate
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyVerificationUrl(course.certificateId)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                          >
+                            {copiedId === course.certificateId ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                Copy Verify URL
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="text-center py-2">
@@ -796,7 +1187,9 @@ const CertificatesPage = () => {
                       Certificate ID
                     </p>
 
-                    <p className="text-sm font-medium text-gray-500">Not available</p>
+                    <p className="text-sm font-medium text-gray-500">
+                      {selectedCourse?.certificateId || "Not available"}
+                    </p>
                   </div>
                 </div>
               </div>

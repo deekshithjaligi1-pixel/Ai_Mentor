@@ -83,6 +83,123 @@ describe("Learning workspace selectors", () => {
     fireEvent.click(screen.getByRole("radio", { name: "SRK" }));
     expect(button.disabled).toBe(false);
   });
+  it("renders TTS voice settings, filters voices by language, and applies both celebrity and settings", () => {
+    const apply = vi.fn();
+    const close = vi.fn();
+    const ttsVoices = [
+      {
+        voice_id: "en-US-GuyNeural",
+        name: "Guy",
+        gender: "Male",
+        language: "English",
+        accent: "US",
+      },
+      {
+        voice_id: "es-ES-AlvaroNeural",
+        name: "Alvaro",
+        gender: "Male",
+        language: "Spanish",
+        accent: "Spain",
+      },
+    ];
+    render(
+      <VoiceoverDialog
+        voices={["SRK", "Modi ji"]}
+        selected="SRK"
+        ttsVoices={ttsVoices}
+        voiceSettings={{
+          language: "English",
+          voice_id: "",
+          speech_rate: "+0%",
+          speech_pitch: "+0Hz",
+        }}
+        onApply={apply}
+        onClose={close}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("learning.voice_settings.language"), {
+      target: { value: "Spanish" },
+    });
+    expect(screen.queryByRole("option", { name: /Guy/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText("learning.voice_settings.tts_voice"), {
+      target: { value: "es-ES-AlvaroNeural" },
+    });
+    fireEvent.change(screen.getByLabelText("learning.voice_settings.speech_rate"), {
+      target: { value: "+10%" },
+    });
+    fireEvent.change(screen.getByLabelText("learning.voice_settings.speech_pitch"), {
+      target: { value: "-5Hz" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "learning.workspace.apply_voice" }));
+    expect(apply).toHaveBeenCalledWith("SRK", {
+      language: "Spanish",
+      voice_id: "es-ES-AlvaroNeural",
+      speech_rate: "+10%",
+      speech_pitch: "-5Hz",
+    });
+    expect(close).toHaveBeenCalledOnce();
+  });
+  it("shows loading, empty, and error retry states for TTS voices", () => {
+    const retry = vi.fn();
+    const { rerender } = render(
+      <VoiceoverDialog
+        voices={["SRK"]}
+        selected="SRK"
+        ttsVoices={[]}
+        ttsVoicesLoading={true}
+        voiceSettings={{
+          language: "English",
+          voice_id: "",
+          speech_rate: "+0%",
+          speech_pitch: "+0Hz",
+        }}
+        onApply={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByRole("option", { name: "learning.voice_settings.loading" })).toBeTruthy();
+
+    rerender(
+      <VoiceoverDialog
+        voices={["SRK"]}
+        selected="SRK"
+        ttsVoices={[]}
+        ttsVoicesLoading={false}
+        ttsVoicesError="Network error"
+        onRetryTtsVoices={retry}
+        voiceSettings={{
+          language: "English",
+          voice_id: "",
+          speech_rate: "+0%",
+          speech_pitch: "+0Hz",
+        }}
+        onApply={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText("learning.voice_settings.load_error")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    rerender(
+      <VoiceoverDialog
+        voices={["SRK"]}
+        selected="SRK"
+        ttsVoices={[]}
+        ttsVoicesLoading={false}
+        ttsVoicesError={null}
+        voiceSettings={{
+          language: "English",
+          voice_id: "",
+          speech_rate: "+0%",
+          speech_pitch: "+0Hz",
+        }}
+        onApply={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText("learning.voice_settings.empty")).toBeTruthy();
+  });
   it("filters course lessons and selects a result", () => {
     const select = vi.fn();
     render(

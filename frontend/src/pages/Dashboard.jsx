@@ -7,6 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { parseLessonCount, selectEligibleAICourse } from "../utils/courseEligibility";
 
 import {
+  Award,
   BookOpen,
   Award,
   CheckCircle2,
@@ -18,25 +19,30 @@ import {
 
 import Preferences from "../components/Preferences";
 import FloatingAssistant from "../components/common/FloatingAssistant";
-import LoadingSpinner from "../components/common/LoadingSpinner";
+import { DashboardSkeleton } from "../components/common/CourseContentSkeletons";
 import CourseCardMeta from "../components/common/CourseCardMeta";
 
 import ContinueLearningCard from "../components/dashboard/ContinueLearningCard";
 import LearningActivityCard from "../components/dashboard/LearningActivityCard";
+import {
+  ACTIVITY_TIME_ZONE,
+  buildDailyActivity,
+  buildWeeklyActivity,
+  calculateStreaks,
+  getTodayDateKey,
+} from "../components/dashboard/learningActivityData";
 import MeetAiMentorCard from "../components/dashboard/MeetAiMentorCard";
 import TodaysLearningPlan from "../components/dashboard/TodaysLearningPlan";
 import RecentActivityCard from "../components/dashboard/RecentActivityCard";
 import QuickActions from "../components/dashboard/QuickActions";
-
+import RecommendedCourses from "../components/dashboard/RecommendedCourses";
 import DashboardHero from "../components/DashboardHero";
 import AILessonBanner from "../components/AILessonBanner";
 import UpcomingLiveSession from "../components/UpcomingLiveSession";
 import RecommendedForYou from "../components/RecommendedForYou";
-
-import {
-  getDailyActivity,
-  calculateStudyStreaks,
-} from "../components/dashboard/learningActivityData";
+import { Helmet } from "react-helmet-async";
+import toast from "react-hot-toast";
+import { parseLessonCount, selectEligibleAICourse } from "../utils/courseEligibility";
 
 const BLUE_BUTTON =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-[#3867D6] px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:bg-[#315BC0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3867D6] focus-visible:ring-offset-2";
@@ -74,6 +80,46 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [coursesLoadFailed, setCoursesLoadFailed] = useState(false);
 
+  // Refresh the date key so streaks update after midnight in India.
+  const [todayDateKey, setTodayDateKey] = useState(() =>
+    getTodayDateKey(new Date(), ACTIVITY_TIME_ZONE),
+  );
+
+  useEffect(() => {
+    const updateTodayDateKey = () => {
+      const nextDateKey = getTodayDateKey(new Date(), ACTIVITY_TIME_ZONE);
+
+      setTodayDateKey((currentDateKey) =>
+        currentDateKey === nextDateKey ? currentDateKey : nextDateKey,
+      );
+    };
+
+    const intervalId = window.setInterval(updateTodayDateKey, 60 * 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const studySessions = useMemo(() => {
+    if (Array.isArray(analyticsData?.studySessions)) return analyticsData.studySessions;
+    if (Array.isArray(user?.analytics?.studySessions)) return user.analytics.studySessions;
+    return [];
+  }, [analyticsData?.studySessions, user?.analytics?.studySessions]);
+
+  const dailyActivity = useMemo(
+    () => buildDailyActivity(studySessions, ACTIVITY_TIME_ZONE),
+    [studySessions],
+  );
+
+  const streaks = useMemo(() => {
+    // todayDateKey changes at midnight and triggers recalculation.
+    return calculateStreaks(
+      dailyActivity,
+      new Date(`${todayDateKey}T06:30:00.000Z`),
+      ACTIVITY_TIME_ZONE,
+    );
+  }, [dailyActivity, todayDateKey]);
+  const learningStreak = streaks.currentStreak;
+
   // Load dashboard data
   useEffect(() => {
     if (!loading) {
@@ -85,7 +131,6 @@ const Dashboard = () => {
     const load = async () => {
       try {
         const token = localStorage.getItem("token");
-
         const headers = {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
@@ -195,57 +240,20 @@ const Dashboard = () => {
 
   // Weekly activity for existing dashboard components
   const weeklyActivity = useMemo(() => {
-    if (
-      Array.isArray(user?.analytics?.weeklyActivity) &&
-      user.analytics.weeklyActivity.length > 0
-    ) {
-      return user.analytics.weeklyActivity;
-    }
+    // Use the refreshed date key to recalculate the current week.
+    return buildWeeklyActivity(
+      dailyActivity,
+      new Date(`${todayDateKey}T06:30:00.000Z`),
+      ACTIVITY_TIME_ZONE,
+    );
+  }, [dailyActivity, todayDateKey]);
 
-    const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-    const dayHoursMap = {
-      Mon: 0,
-      Tue: 0,
-      Wed: 0,
-      Thu: 0,
-      Fri: 0,
-      Sat: 0,
-      Sun: 0,
-    };
-
-    const now = new Date();
-
-    const startOfWeek = new Date(now);
-
-    const day = startOfWeek.getDay();
-
-    const diff = startOfWeek.getDate() - day + (day === 0 ? -6 : 1);
-
-    startOfWeek.setDate(diff);
-    startOfWeek.setHours(0, 0, 0, 0);
-
-    studySessions.forEach((session) => {
-      if (!session?.date) return;
-
-      const sessionDate = new Date(session.date);
-
-      if (Number.isNaN(sessionDate.getTime()) || sessionDate < startOfWeek) {
-        return;
-      }
-
-      const dayName = sessionDate.toLocaleDateString("en-US", { weekday: "short" });
-
-      if (dayHoursMap[dayName] !== undefined) {
-        dayHoursMap[dayName] += Number(session.hours || session.duration || 0);
-      }
-    });
-
-    return days.map((dayName) => ({
-      day: dayName,
-      hours: Number((dayHoursMap[dayName] || 0).toFixed(1)),
-    }));
-  }, [user?.analytics?.weeklyActivity, studySessions]);
+  const weeklySummary = useMemo(
+    () => ({
+      hours: weeklyActivity.reduce((sum, entry) => sum + Number(entry.hours || 0), 0),
+    }),
+    [weeklyActivity],
+  );
 
   const upcomingSessions = Array.isArray(user?.upcomingSessions) ? user.upcomingSessions : [];
 
@@ -338,9 +346,7 @@ const Dashboard = () => {
 
   // Enroll and preview course
   const enrollAndPreview = async (course) => {
-    if (!user) {
-      return navigate("/login");
-    }
+    if (!user) return navigate("/login");
 
     try {
       if (Number(course.priceValue || 0) === 0) {
@@ -356,10 +362,7 @@ const Dashboard = () => {
           }),
         });
 
-        if (typeof fetchUserProfile === "function") {
-          await fetchUserProfile();
-        }
-
+        if (typeof fetchUserProfile === "function") await fetchUserProfile();
         window.dispatchEvent(new Event("refreshCourses"));
       }
 
@@ -371,9 +374,7 @@ const Dashboard = () => {
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner variant="inline" label="Loading dashboard..." />;
-  }
+  if (loading) return <DashboardSkeleton />;
 
   const statCards = [
     {
@@ -396,7 +397,7 @@ const Dashboard = () => {
     },
     {
       label: totalHours == null ? "Hours not recorded" : "Hours spent",
-      value: totalHours == null ? "—" : `${totalHours}h`,
+      value: totalHours == null ? "â€”" : `${totalHours}h`,
       icon: Clock3,
       tone: "amber",
     },
@@ -462,8 +463,13 @@ const Dashboard = () => {
         {/* Learning activity and dashboard widgets */}
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]">
           <div className="flex flex-col gap-6">
-            {/* Monthly learning activity calendar */}
-            <LearningActivityCard data={studySessions} />
+            <LearningActivityCard
+              data={weeklyActivity}
+              summary={weeklySummary}
+              dailyActivity={dailyActivity}
+              streaks={streaks}
+              timeZone={ACTIVITY_TIME_ZONE}
+            />
 
             <div className="grid flex-1 gap-6 md:grid-cols-2">
               <TodaysLearningPlan
@@ -480,6 +486,7 @@ const Dashboard = () => {
             <UpcomingLiveSession sessions={upcomingSessions} />
 
             <QuickActions />
+            <RecommendedCourses />
           </div>
         </div>
 
@@ -563,7 +570,7 @@ const Dashboard = () => {
                     <h3 className="line-clamp-2 font-extrabold text-main">{course.title}</h3>
 
                     <p className="mt-2 text-sm text-muted">
-                      {course.lessons || "Lessons available"} · {course.level || "All levels"}
+                      {course.lessons || "Lessons available"} Â· {course.level || "All levels"}
                     </p>
 
                     <div className="mt-5 flex items-center justify-between gap-3">
@@ -572,7 +579,7 @@ const Dashboard = () => {
                           Number(course.priceValue || 0) === 0 ? "text-emerald-500" : "text-main"
                         }`}
                       >
-                        {Number(course.priceValue || 0) === 0 ? "Free" : `₹${course.priceValue}`}
+                        {Number(course.priceValue || 0) === 0 ? "Free" : `â‚¹${course.priceValue}`}
                       </span>
 
                       <button
@@ -604,7 +611,7 @@ const Dashboard = () => {
             </div>
 
             <Link to="/courses" className="text-sm font-bold text-[#3867D6]">
-              View all →
+              View all â†’
             </Link>
           </div>
 

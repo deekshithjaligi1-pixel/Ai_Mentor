@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { X, Sparkles, BookOpen, Clock, Loader2, FileText } from "lucide-react";
 import { callApi } from "../utils/api";
+import { generateSyllabusStream } from "../utils/syllabusStream";
 import { useToast } from "../context/ToastContext";
 import CourseMaterialsPanel from "./CourseMaterialsPanel";
 
@@ -14,6 +15,7 @@ export default function CourseBuilderModal({ course, onClose }) {
   const [activeTab, setActiveTab] = useState("syllabus");
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [preview, setPreview] = useState("");
   const [modules, setModules] = useState([]);
 
   const fetchSyllabus = useCallback(async () => {
@@ -39,9 +41,8 @@ export default function CourseBuilderModal({ course, onClose }) {
       return;
     try {
       setGenerating(true);
-      await callApi(`/admin/courses/${course.id}/generate-syllabus`, {
-        method: "POST",
-      });
+      setPreview("");
+      await generateSyllabusStream(course.id, setPreview);
       showToast("Syllabus generated successfully!", "success");
       // refresh syllabus
       await fetchSyllabus();
@@ -125,6 +126,14 @@ export default function CourseBuilderModal({ course, onClose }) {
               </button>
             </div>
 
+            {generating && preview && (
+              <div className="rounded-card border border-border p-4">
+                <p className="mb-2 text-sm font-semibold text-muted">Generating syllabus preview</p>
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs text-main">
+                  {preview}
+                </pre>
+              </div>
+            )}
             {loading ? (
               <div className="text-center py-10 text-muted">Loading syllabus...</div>
             ) : modules.length === 0 ? (

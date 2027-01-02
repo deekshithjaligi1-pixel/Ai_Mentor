@@ -6,6 +6,7 @@ import {
   SyllabusConflictError,
   SyllabusServiceError,
 } from "../services/syllabusService.js";
+import { encodeEvent } from "../../shared/sse.mjs";
 
 const logSyllabusFailure = (req, code) => {
   console.error(
@@ -38,12 +39,36 @@ export const generateCourseSyllabus = async (req, res) => {
     }
 
     let data;
+    const streaming = req.headers?.accept?.includes("text/event-stream");
+    const startStream = () => {
+      if (res.headersSent) return;
+      res.set({
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+      });
+      res.flushHeaders();
+    };
     try {
       data = await requestSyllabus(course, {
         signal: controller.signal,
         shutdownSignal: req.app.locals.shutdownSignal,
+        ...(streaming
+          ? {
+              onProgress: (name, payload) => {
+                if (controller.signal.aborted) return;
+                startStream();
+                res.write(encodeEvent(name, payload));
+              },
+            }
+          : {}),
       });
     } catch (error) {
+      if (res.headersSent) {
+        if (!res.destroyed)
+          res.end(encodeEvent("error", { message: "Syllabus generation failed" }));
+        return;
+      }
       if (error instanceof SyllabusServiceError) {
         if (error.code === "CLIENT_DISCONNECT") return;
         logSyllabusFailure(req, error.code);
@@ -62,8 +87,16 @@ export const generateCourseSyllabus = async (req, res) => {
     if (controller.signal.aborted) return;
     await persistSyllabus(course.id, data);
 
+    if (streaming) {
+      startStream();
+      return res.end(encodeEvent("done", { message: "Syllabus generated successfully", data }));
+    }
     return res.json({ message: "Syllabus generated successfully", data });
   } catch (error) {
+    if (res.headersSent) {
+      if (!res.destroyed) res.end(encodeEvent("error", { message: "Syllabus could not be saved" }));
+      return;
+    }
     if (error instanceof SyllabusConflictError) {
       return res.status(error.status).json({
         success: false,

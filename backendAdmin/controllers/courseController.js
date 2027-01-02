@@ -9,6 +9,35 @@ import { changeCourseStatus, CourseStateError } from "../services/courseStateSer
  * @route   GET /api/admin/courses
  * @access  Private
  */
+const normalizeOrderValue = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return Number.POSITIVE_INFINITY;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) ? num : Number.POSITIVE_INFINITY;
+};
+
+const normalizeTimestamp = (value) => {
+  if (!value) return Number.POSITIVE_INFINITY;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+};
+
+const compareByOrderThenCreatedAtThenId = (a, b) => {
+  const orderDiff = normalizeOrderValue(a?.order) - normalizeOrderValue(b?.order);
+  if (orderDiff !== 0) return orderDiff;
+
+  const timeDiff = normalizeTimestamp(a?.createdAt) - normalizeTimestamp(b?.createdAt);
+  if (timeDiff !== 0) return timeDiff;
+
+  const idA = Number(a?.id);
+  const idB = Number(b?.id);
+  if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+    return idA - idB;
+  }
+  return String(a?.id ?? "").localeCompare(String(b?.id ?? ""));
+};
+
 export const getAllCourses = async (req, res) => {
   try {
     const { search } = req.query;
@@ -48,15 +77,44 @@ export const getAllCourses = async (req, res) => {
  */
 export const createCourse = async (req, res) => {
   try {
-    const { title, category, priceValue, currency } = req.body;
-    if (!title) return res.status(400).json({ success: false, message: "Title is required" });
+    const { title, priceValue, currency } = req.body ?? {};
+    const category = req.body?.category;
+
+    if (!title) {
+      return res.status(400).json({ success: false, message: "Title is required" });
+    }
+
+    if (typeof category !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Category must be a valid string",
+      });
+    }
+
+    const trimmedCategory = category.trim();
+
+    if (!trimmedCategory) {
+      return res.status(400).json({
+        success: false,
+        message: "Category is required",
+      });
+    }
+
+    if (trimmedCategory.length > 255) {
+      return res.status(400).json({
+        success: false,
+        message: "Category cannot exceed 255 characters",
+      });
+    }
+
     const course = await Course.create({
       title,
-      category,
+      category: trimmedCategory,
       priceValue: parseFloat(priceValue) || 0,
       currency: currency || "INR",
       status: "published",
     });
+
     res.status(201).json({ success: true, data: course });
   } catch (error) {
     return sendServerError(req, res, error, "courseController.createCourse");
@@ -280,6 +338,7 @@ export const getCourseSyllabus = async (req, res) => {
       order: [
         ["order", "ASC"],
         ["createdAt", "ASC"],
+        ["id", "ASC"],
       ],
       include: [
         {
@@ -293,12 +352,11 @@ export const getCourseSyllabus = async (req, res) => {
     const formattedModules = modules.map((mod) => {
       const plainMod = mod.get({ plain: true });
       if (plainMod.lessons) {
-        plainMod.lessons.sort(
-          (a, b) => a.order - b.order || new Date(a.createdAt) - new Date(b.createdAt),
-        );
+        plainMod.lessons.sort(compareByOrderThenCreatedAtThenId);
       }
       return plainMod;
     });
+    formattedModules.sort(compareByOrderThenCreatedAtThenId);
 
     res.json({
       modules: formattedModules,

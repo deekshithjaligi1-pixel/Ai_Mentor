@@ -1,5 +1,5 @@
 import { askAssistantAI } from "../services/assistantAIService.js";
-import { buildUserContext } from "../services/contextBuilder.js";
+import { buildUserContext, MAX_USER_CONTEXT_CHARS } from "../services/contextBuilder.js";
 import User from "../models/User.js";
 import Lesson from "../models/Lesson.js";
 import Preference from "../models/Preference.js";
@@ -12,9 +12,43 @@ import buildLogger from "../utils/logger.js";
 const log = buildLogger("CHAT");
 import { APP_ROUTES } from "../services/routeMap.js";
 import { authorizeCourseAccess } from "../utils/courseAccess.js";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { encodeEvent, readEvents } from "../../shared/sse.mjs";
+import { buildLessonContext } from "../services/lessonContext.js";
 
 const localizedReply = (res, key, params = {}, extra = {}) =>
   res.json({ replyKey: `assistant.responses.${key}`, replyParams: params, ...extra });
+
+const lessonSources = (lesson, result) =>
+  lesson?.text && !result.notInLesson && !result.refused
+    ? { sources: [lesson.source], sourceCourseId: lesson.courseId }
+    : {};
+
+async function* forwardChatEvents(body, lesson) {
+  let finished = false;
+  try {
+    for await (const { name, data } of readEvents(body)) {
+      if (name === "delta" && typeof data.text === "string") {
+        yield encodeEvent("delta", { text: data.text });
+      } else if (name === "done") {
+        finished = true;
+        const route = Object.values(APP_ROUTES).includes(data.route) ? data.route : null;
+        yield encodeEvent("done", { ...data, route, ...lessonSources(lesson, data) });
+        break;
+      } else if (name === "reset") {
+        yield encodeEvent("reset", {});
+      } else if (name === "error") {
+        finished = true;
+        yield encodeEvent("error", { category: data.category || "generic" });
+        break;
+      }
+    }
+    if (!finished) yield encodeEvent("error", { category: "network" });
+  } catch {
+    if (!finished) yield encodeEvent("error", { category: "network" });
+  }
+}
 
 export const getChatContext = async (req, res, next) => {
   try {
@@ -222,7 +256,53 @@ export const chatWithAssistant = async (req, res, next) => {
       });
     }
 
-    const context = buildUserContext(user, preferences);
+    const lesson = await buildLessonContext(user, verifiedCourseId);
+    const context = buildUserContext(user, preferences, {
+      maxChars: MAX_USER_CONTEXT_CHARS - Array.from(lesson?.text || "").length,
+    });
+    const hasCurrentLesson =
+      Array.isArray(user.purchasedCourses) &&
+      user.purchasedCourses.some((course) => course.progress?.currentLesson != null);
+    const lessonContext =
+      lesson?.text ?? (verifiedCourseId != null || hasCurrentLesson ? "" : undefined);
+
+    if (req.headers?.accept?.includes("text/event-stream")) {
+      const controller = new AbortController();
+      const abort = () => {
+        if (!res.writableEnded) controller.abort();
+      };
+      res.on("close", abort);
+      try {
+        const result = await askAssistantAI({
+          context,
+          message,
+          history,
+          requestId: req.id,
+          courseId: verifiedCourseId,
+          userId: req.user.id,
+          lessonContext,
+          stream: true,
+          signal: controller.signal,
+        });
+        if (!result.ok) {
+          return res.status(503).json({
+            success: false,
+            code: "AI_PROVIDER_UNAVAILABLE",
+          });
+        }
+        res.set({
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+        });
+        res.flushHeaders();
+        await pipeline(Readable.from(forwardChatEvents(result.stream, lesson)), res);
+        return;
+      } finally {
+        controller.abort();
+        res.off("close", abort);
+      }
+    }
 
     const result = await askAssistantAI({
       context,
@@ -231,9 +311,13 @@ export const chatWithAssistant = async (req, res, next) => {
       requestId: req.id,
       courseId: verifiedCourseId,
       userId: req.user.id,
+      lessonContext,
     });
     if (!result.ok) {
-      return res.json({ route: null, error: result.category });
+      return res.status(503).json({
+        success: false,
+        code: "AI_PROVIDER_UNAVAILABLE",
+      });
     }
     if (result.refused)
       return localizedReply(res, "out_of_scope", {}, { route: null, refused: true });
@@ -243,7 +327,12 @@ export const chatWithAssistant = async (req, res, next) => {
     const cleanedReply = result.text.trim();
     return res.json(
       cleanedReply
-        ? { reply: cleanedReply, route }
+        ? {
+            reply: cleanedReply,
+            route,
+            ...lessonSources(lesson, result),
+            ...(result.notInLesson ? { notInLesson: true } : {}),
+          }
         : {
             replyKey: route
               ? "assistant.responses.take_you_there"
@@ -253,7 +342,7 @@ export const chatWithAssistant = async (req, res, next) => {
     );
   } catch (error) {
     log.error({ err: error, requestId: req.id }, "Chat error");
-
+    if (res.headersSent || res.destroyed) return;
     res.status(500).json({
       error: "generic",
     });

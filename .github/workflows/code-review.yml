@@ -31,6 +31,11 @@ jobs:
         working-directory: backendAdmin
         run: npm ci
 
+      - name: Setup reviewdog
+        uses: reviewdog/action-setup@v1
+        with:
+          reviewdog_version: latest
+
       - name: Run reviewdog for backend
         uses: reviewdog/action-eslint@v1
         with:

@@ -142,6 +142,99 @@ export async function fetchCourseLessons(courseId, options = {}) {
   return apiFetch(`/api/courses/${courseId}/learning`, options);
 }
 
+const normalizeWishlistPagination = (payload, fallbackPage = 1, fallbackLimit = 10, count = 0) => {
+  const page = Number(payload?.pagination?.page ?? fallbackPage) || 1;
+  const limit = Number(payload?.pagination?.limit ?? fallbackLimit) || 10;
+  const total = Number(payload?.pagination?.total ?? count);
+  const totalPages = payload?.pagination?.totalPages ?? (total > 0 ? Math.ceil(total / limit) : 0);
+
+  return {
+    page,
+    limit,
+    total,
+    totalPages,
+    hasNextPage:
+      payload?.pagination?.hasNextPage !== undefined
+        ? Boolean(payload.pagination.hasNextPage)
+        : page < totalPages,
+    hasPrevPage:
+      payload?.pagination?.hasPrevPage !== undefined
+        ? Boolean(payload.pagination.hasPrevPage)
+        : page > 1 && totalPages > 0,
+  };
+};
+
+export async function fetchWishlist({ page = 1, limit = 10 } = {}, options = {}) {
+  const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+  const safeLimit = Math.min(Math.max(1, Number.parseInt(limit, 10) || 10), 50);
+  const params = new URLSearchParams({
+    page: String(safePage),
+    limit: String(safeLimit),
+  });
+
+  const response = await apiFetch(`/api/courses/wishlist?${params.toString()}`, options);
+  const payload = await parseJsonResponse(response);
+
+  if (!response.ok) {
+    throw toApiError(response, payload, "Saved courses could not be loaded.");
+  }
+
+  const courses = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.courses)
+      ? payload.courses
+      : [];
+
+  return {
+    courses,
+    pagination: normalizeWishlistPagination(payload, safePage, safeLimit, courses.length),
+  };
+}
+
+export async function fetchAllSavedCourseIds(options = {}) {
+  const pageSize = 50;
+  const firstPage = await fetchWishlist({ page: 1, limit: pageSize }, options);
+  const ids = new Set(firstPage.courses.map((course) => String(course.id)));
+  const totalPages = Math.min(firstPage.pagination.totalPages || 1, 20);
+
+  for (let currentPage = 2; currentPage <= totalPages; currentPage += 1) {
+    const nextPage = await fetchWishlist({ page: currentPage, limit: pageSize }, options);
+    for (const course of nextPage.courses) {
+      ids.add(String(course.id));
+    }
+  }
+
+  return [...ids];
+}
+
+export async function addCourseToWishlist(courseId, options = {}) {
+  const response = await apiFetch(`/api/courses/wishlist/${encodeURIComponent(courseId)}`, {
+    method: "POST",
+    ...options,
+  });
+  const payload = await parseJsonResponse(response);
+
+  if (!response.ok) {
+    throw toApiError(response, payload, "Could not save course. Please try again.");
+  }
+
+  return payload;
+}
+
+export async function removeCourseFromWishlist(courseId, options = {}) {
+  const response = await apiFetch(`/api/courses/wishlist/${encodeURIComponent(courseId)}`, {
+    method: "DELETE",
+    ...options,
+  });
+  const payload = await parseJsonResponse(response);
+
+  if (!response.ok) {
+    throw toApiError(response, payload, "Could not remove saved course. Please try again.");
+  }
+
+  return payload;
+}
+
 const inspectAxiosResponse = (response) => {
   if (response?.status === 401) {
     const config = response.config;
@@ -163,13 +256,19 @@ axios.interceptors.response.use(
 );
 
 const parseJsonResponse = async (response) => {
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    return { message: text };
+  if (typeof response?.text === "function") {
+    const text = await response.text();
+    if (!text) return {};
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { message: text };
+    }
   }
+  if (typeof response?.json === "function") {
+    return await response.json().catch(() => ({}));
+  }
+  return {};
 };
 
 const extractDownloadFilename = (contentDisposition) => {

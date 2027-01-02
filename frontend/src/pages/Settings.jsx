@@ -252,6 +252,7 @@ export default function Settings() {
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState(null);
   const [avatarRemoving, setAvatarRemoving] = useState(false);
+  const [avatarUploadProgress, setAvatarUploadProgress] = useState(0);
   const [activeSetting, setActiveSetting] = useState("profile");
   const { user, updateUser, fetchUserProfile, logout } = useAuth();
   const navigate = useNavigate();
@@ -485,7 +486,25 @@ export default function Settings() {
   };
 
   const handleInputChange = (field, value) => setFormData((prev) => ({ ...prev, [field]: value }));
+  const ALLOWED_AVATAR_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+  const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
+  const handleAvatarSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
+      toast.error("Only JPEG, PNG, and WebP images are allowed.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      toast.error("Avatar file size must not exceed 2MB.");
+      e.target.value = "";
+      return;
+    }
+    setAvatarFile(file);
+    setAvatarUploadProgress(0);
+  };
   const handleRemoveAvatar = async () => {
     if (!user?.avatar_url || avatarRemoving) return;
     const confirmed = window.confirm(
@@ -784,9 +803,9 @@ export default function Settings() {
                     <input
                       type="file"
                       aria-label="Upload profile photo"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp"
                       className="sr-only"
-                      onChange={(e) => setAvatarFile(e.target.files[0])}
+                      onChange={handleAvatarSelect}
                     />
                   </label>
                   {user?.avatar_url && !avatarPreviewUrl && (
@@ -802,6 +821,20 @@ export default function Settings() {
                     </button>
                   )}
                 </div>
+                <p className="text-center text-xs text-muted">JPG, PNG, or WebP · Max 2 MB</p>
+                {avatarUploadProgress > 0 && avatarUploadProgress < 100 && (
+                  <div className="mt-2 w-32" aria-label="Avatar upload progress">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
+                      <div
+                        className="h-full bg-[#3867D6] transition-all"
+                        style={{ width: `${avatarUploadProgress}%` }}
+                      />
+                    </div>
+                    <p className="mt-1 text-center text-[11px] text-muted">
+                      Uploading {avatarUploadProgress}%
+                    </p>
+                  </div>
+                )}
                 <h2 className="text-[18px] font-semibold text-main font-sans mb-0.5 text-center">
                   {formData.firstName} {formData.lastName}
                 </h2>

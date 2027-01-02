@@ -75,7 +75,7 @@ const describeLesson = (lesson, fallback) => {
 const getCompleted = (course) =>
   Array.isArray(course?.progress?.completedLessons) ? course.progress.completedLessons : [];
 
-export const buildUserContext = (user, preferences) => {
+export const buildUserContext = (user, preferences, { maxChars = MAX_USER_CONTEXT_CHARS } = {}) => {
   const courses = Array.isArray(user?.purchasedCourses) ? user.purchasedCourses : [];
   const studentName = truncate(user?.firstName || user?.name || "Student", MAX_NAME_CHARS);
 
@@ -164,5 +164,5 @@ export const buildUserContext = (user, preferences) => {
     `Theme:\n${truncate(user?.settings?.appearance?.theme, MAX_SETTING_CHARS) || "light"}`,
   );
 
-  return cutChars(sections.join("\n\n"), MAX_USER_CONTEXT_CHARS);
+  return cutChars(sections.join("\n\n"), maxChars);
 };

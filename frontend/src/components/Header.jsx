@@ -348,7 +348,7 @@ const Header = () => {
       setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
       toast.success("Marked all as read");
     } catch (error) {
-      console.log(error);
+      console.error("Failed to mark all notifications as read:", error);
       toast.error("Failed to mark all as read");
     }
   };
@@ -368,7 +368,7 @@ const Header = () => {
       setNotifications([]);
       toast.success("Notifications cleared");
     } catch (error) {
-      console.log(error);
+      console.error("Failed to clear notifications:", error);
       toast.error("Failed to clear notifications");
     }
   };

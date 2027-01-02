@@ -51,6 +51,11 @@ CommunityPost.init(
       type: DataTypes.JSONB,
       defaultValue: [],
     },
+    acceptedReplyId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
     hiddenAt: {
       type: DataTypes.DATE,
       allowNull: true,

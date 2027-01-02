@@ -292,7 +292,8 @@
     "from": "С",
     "to": "По",
     "welcome_back_user": "С возвращением, {{name}}!",
-    "analytics_subtitle": "Вот ваш прогресс в обучении и предстоящие задачи",
+    "analytics_subtitle": "Track your progress, analyze your performance and keep achieving your goals.",
+    "learner_fallback": "Learner",
     "vs_previous_period": "по сравнению с предыдущим периодом",
     "units": {
       "day_one": "{{count}} день",

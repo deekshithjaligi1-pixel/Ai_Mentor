@@ -1,4 +1,11 @@
-import { apiFetch as fetch, fetchCourseCatalog, fetchMyCourseCatalog } from "../lib/api";
+import {
+  apiFetch as fetch,
+  addCourseToWishlist,
+  fetchAllSavedCourseIds,
+  fetchCourseCatalog,
+  fetchMyCourseCatalog,
+  removeCourseFromWishlist,
+} from "../lib/api";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import {
@@ -22,7 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   COURSE_SORT_OPTIONS,
   DEFAULT_CATALOG_LIMIT,
@@ -34,7 +41,7 @@ import API_BASE_URL from "../lib/api";
 import ReportModal from "../components/common/ReportModal";
 import toast from "react-hot-toast";
 import FloatingAssistant from "../components/common/FloatingAssistant";
-import LoadingSpinner from "../components/common/LoadingSpinner";
+import { CoursesPageSkeleton } from "../components/common/CourseContentSkeletons";
 import CourseCard from "../components/common/CourseCard";
 import Modal from "../components/common/Modal";
 
@@ -114,6 +121,7 @@ const ExploreCourseCard = ({
           type="button"
           onClick={() => onToggleSave(course.id)}
           disabled={isSaving}
+          aria-pressed={isSaved}
           aria-label={isSaved ? "Remove from saved courses" : "Save course"}
           className="absolute right-3 top-3 z-10 flex items-center gap-2 rounded-xl bg-white/95 px-3 py-2 text-xs font-bold text-slate-800 shadow-md transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
         >
@@ -239,7 +247,7 @@ const CoursesPage = () => {
   const [exploreCatalog, setExploreCatalog] = useState(EMPTY_CATALOG_STATE);
   const [myCatalog, setMyCatalog] = useState(EMPTY_CATALOG_STATE);
   const [savedCourseIds, setSavedCourseIds] = useState([]);
-  const [savingCourseId, setSavingCourseId] = useState(null);
+  const [savingCourseIds, setSavingCourseIds] = useState([]);
   const [myCourses, setMyCourses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [catalogFetching, setCatalogFetching] = useState(false);
@@ -324,11 +332,14 @@ const CoursesPage = () => {
         return;
       }
 
-      const [myResponse, wishlistResponse] = await Promise.all([
+      const [myResponse, savedIdsResult] = await Promise.all([
         fetch(`${API_BASE_URL}/api/courses/my-courses`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        fetch(`${API_BASE_URL}/api/courses/wishlist`),
+        fetchAllSavedCourseIds().catch((error) => {
+          console.error("Error fetching saved courses:", error);
+          return null;
+        }),
       ]);
 
       if (myResponse.ok) {
@@ -338,12 +349,9 @@ const CoursesPage = () => {
         setMyCourses([]);
       }
 
-      const wishlistData = wishlistResponse.ok ? await wishlistResponse.json() : null;
-      setSavedCourseIds(
-        Array.isArray(wishlistData?.courses)
-          ? wishlistData.courses.map((course) => String(course.id))
-          : [],
-      );
+      if (Array.isArray(savedIdsResult)) {
+        setSavedCourseIds(savedIdsResult);
+      }
     } catch (error) {
       console.error("Error fetching course summary or wishlist:", error);
       toast.error("Courses could not be loaded.");
@@ -353,29 +361,30 @@ const CoursesPage = () => {
   }, []);
 
   const handleToggleSave = async (courseId) => {
-    const isSaved = savedCourseIds.includes(String(courseId));
+    const normalizedId = String(courseId);
+    if (savingCourseIds.includes(normalizedId)) return;
+
+    const isSaved = savedCourseIds.includes(normalizedId);
 
     try {
-      setSavingCourseId(courseId);
-      const response = await fetch(`${API_BASE_URL}/api/courses/wishlist/${courseId}`, {
-        method: isSaved ? "DELETE" : "POST",
+      setSavingCourseIds((previous) => [...previous, normalizedId]);
+      const result = isSaved
+        ? await removeCourseFromWishlist(courseId)
+        : await addCourseToWishlist(courseId);
+
+      const nextSaved = result?.isSaved !== undefined ? Boolean(result.isSaved) : !isSaved;
+      setSavedCourseIds((previousIds) => {
+        if (nextSaved) {
+          return previousIds.includes(normalizedId) ? previousIds : [...previousIds, normalizedId];
+        }
+        return previousIds.filter((id) => id !== normalizedId);
       });
-
-      if (!response.ok) {
-        throw new Error("Could not update saved course");
-      }
-
-      setSavedCourseIds((previousIds) =>
-        isSaved
-          ? previousIds.filter((id) => id !== String(courseId))
-          : [...previousIds, String(courseId)],
-      );
-      toast.success(isSaved ? "Course removed from saved courses" : "Course saved successfully");
+      toast.success(nextSaved ? "Course saved successfully" : "Course removed from saved courses");
     } catch (error) {
       console.error("Wishlist update failed:", error);
-      toast.error("Could not update saved course. Please try again.");
+      toast.error(error?.message || "Could not update saved course. Please try again.");
     } finally {
-      setSavingCourseId(null);
+      setSavingCourseIds((previous) => previous.filter((id) => id !== normalizedId));
     }
   };
 
@@ -667,7 +676,7 @@ const CoursesPage = () => {
       </div>
     );
   }
-  if (loading) return <LoadingSpinner label="Loading courses" />;
+  if (loading) return <CoursesPageSkeleton explore={activeTab === "explore"} />;
 
   const activeSortLabel =
     COURSE_SORT_OPTIONS.find((option) => option.value === sort)?.label || "Oldest first";
@@ -751,6 +760,19 @@ const CoursesPage = () => {
                         className={`h-4 w-4 transition ${showFilters ? "rotate-180" : ""}`}
                       />
                     </button>
+                    <Link
+                      to="/saved-courses"
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3.5 text-sm font-bold text-main transition hover:border-[#3867D6]/50 hover:text-[#3867D6]"
+                      aria-label="Saved courses"
+                    >
+                      <Bookmark className="h-4 w-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">Saved</span>
+                      {savedCourseIds.length > 0 && (
+                        <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#3867D6] px-1 text-[10px] text-white">
+                          {savedCourseIds.length}
+                        </span>
+                      )}
+                    </Link>
                     <button
                       type="button"
                       onClick={() => setShowReportModal(true)}
@@ -1197,7 +1219,7 @@ const CoursesPage = () => {
                     }
                     isSaved={savedCourseIds.includes(String(course.id))}
                     onToggleSave={handleToggleSave}
-                    isSaving={savingCourseId === course.id}
+                    isSaving={savingCourseIds.includes(String(course.id))}
                     onAction={() => {
                       if (enrolled) {
                         navigate(`/learning/${course.id}`);

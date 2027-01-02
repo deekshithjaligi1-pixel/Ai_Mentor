@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.schemas.provider import CodeExplanationLine, CodeIssue
+
 
 class APIRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -67,14 +69,23 @@ class ExplainCodeRequest(APIRequest):
     mode: str = Field(..., pattern=r"^(explain|debug|optimize)$")
 
 
+class ExplainCodeResponse(BaseModel):
+    summary: str
+    explanation: list[CodeExplanationLine]
+    issues: list[CodeIssue]
+    suggested_code: str
+    time_complexity: str
+    space_complexity: str
+
+
 class QuizRequest(APIRequest):
     lesson: str = Field(..., min_length=1, max_length=10000)
 
 
 class QuizQuestion(BaseModel):
     question: str
-    options: list[str]
-    correct_index: int
+    options: list[str] = Field(min_length=4, max_length=4)
+    correct_index: int = Field(ge=0, le=3)
     explanation: str
 
     @field_validator("options")

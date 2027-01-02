@@ -80,3 +80,9 @@ ai_service/.venv/
 
 # Update plan
 update.md
+
+# Local Windows launcher scripts
+*.bat
+setup.md
+
+ai_service/.venv311/

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { getAIVideo } from "../service/aiService";
+import { getAIVideo, getAIVoices } from "../service/aiService";
 import { isAbortError } from "../service/aiGeneration";
 
 const json = (body, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body });
@@ -113,5 +113,30 @@ describe("generation submission reliability", () => {
       vi.fn(async () => json({ cached: true, videoUrl: "" })),
     );
     await expect(getAIVideo({})).rejects.toMatchObject({ type: "invalid_response" });
+  });
+});
+
+describe("getAIVoices", () => {
+  it("fetches voices from /api/ai/voices with optional filters", async () => {
+    const voices = [{ voice_id: "es-ES-AlvaroNeural", name: "Alvaro", language: "Spanish" }];
+    const fetchMock = vi.fn(async () => json({ voices }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getAIVoices({ language: "Spanish" })).resolves.toEqual(voices);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/ai/voices?language=Spanish");
+  });
+
+  it("throws when the voices endpoint fails or returns invalid data", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ error: "fail" }, false)),
+    );
+    await expect(getAIVoices()).rejects.toThrow("Failed to fetch voices (500)");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ unexpected: true })),
+    );
+    await expect(getAIVoices()).rejects.toThrow("Invalid voice catalogue response");
   });
 });

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
 import sys
 import time
 from typing import Any
@@ -33,6 +34,49 @@ from backend.utils.logging_utils import log_event, short_error
 from backend.utils.subtitles import write_subtitles
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+LOCAL_MEDIA_RETENTION_SECONDS = int(os.getenv("LOCAL_MEDIA_RETENTION_SECONDS", str(24 * 60 * 60)))
+MAX_LOCAL_MEDIA_BYTES = int(os.getenv("MAX_LOCAL_MEDIA_BYTES", str(1024 * 1024 * 1024)))
+
+
+def get_local_media_size_bytes(output_dir: str) -> int:
+    """Return total size in bytes of all regular files inside output_dir."""
+    root = Path(output_dir)
+    if not root.exists():
+        return 0
+    total = 0
+    for file_path in root.rglob("*"):
+        if file_path.is_file():
+            try:
+                total += file_path.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def cleanup_expired_media(output_dir: str, retention_seconds: int | None = None) -> int:
+    """Delete local media files older than retention_seconds and return deleted count."""
+    root = Path(output_dir)
+    if not root.exists():
+        return 0
+    ttl = LOCAL_MEDIA_RETENTION_SECONDS if retention_seconds is None else retention_seconds
+    cutoff = time.time() - ttl
+    removed = 0
+    for file_path in root.rglob("*"):
+        if not file_path.is_file():
+            continue
+        try:
+            if file_path.stat().st_mtime < cutoff:
+                file_path.unlink()
+                removed += 1
+        except OSError as error:
+            log_event(
+                "WARN",
+                "Failed to remove expired media",
+                file=file_path.name,
+                error=short_error(error),
+            )
+    return removed
 
 
 def _resolve_callable(name: str, fallback: Any) -> Any:
@@ -209,6 +253,11 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
         eff_os.makedirs(text_dir, exist_ok=True)
         eff_os.makedirs(audio_dir, exist_ok=True)
         eff_os.makedirs(video_dir, exist_ok=True)
+        removed_expired = cleanup_expired_media(base_output_dir)
+        if removed_expired:
+            log_event("CLEAN", "Expired local media removed", count=removed_expired)
+        if get_local_media_size_bytes(base_output_dir) >= MAX_LOCAL_MEDIA_BYTES:
+            raise RuntimeError("Local media storage quota exceeded")
 
         text_path = eff_os.path.join(text_dir, f"{base_filename}.txt")
         audio_path = eff_os.path.join(audio_dir, f"{base_filename}.mp3")
@@ -565,7 +614,13 @@ async def process_lesson(data: LessonRequest, base_filename: str) -> None:
                     )
         else:
             log_event("WARN", "Local media retained because upload failed")
-            log_event("INFO", "Local fallback files require later cleanup")
+            removed_expired = cleanup_expired_media(base_output_dir)
+            log_event(
+                "INFO",
+                "Local fallback files subject to TTL cleanup",
+                retention_hours=round(LOCAL_MEDIA_RETENTION_SECONDS / 3600, 1),
+                expired_removed=removed_expired,
+            )
 
     except Exception as e:
         mark_job_failed(

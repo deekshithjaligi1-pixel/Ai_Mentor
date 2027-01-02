@@ -81,6 +81,31 @@ test("forgot password returns the same response for an unknown account", async (
   });
 });
 
+test("forgot password normalizes surrounding email whitespace while preserving case", async () => {
+  let queriedEmail;
+  let emailOptions;
+  const user = {
+    email: "User.Reset@Example.COM",
+    async save() {},
+  };
+  User.findOne = async ({ where }) => {
+    queriedEmail = where.email;
+    return user;
+  };
+  authServices.sendEmail = async (options) => {
+    emailOptions = options;
+    return { messageId: "sent" };
+  };
+  const { state, res } = response();
+  await forgotPassword({ body: { email: "  User.Reset@Example.COM  " } }, res);
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(state.body, {
+    message: "If an account exists for this email, a reset link has been sent.",
+  });
+  assert.equal(queriedEmail, "User.Reset@Example.COM");
+  assert.equal(emailOptions.email, "User.Reset@Example.COM");
+});
+
 test("forgot password stores a hashed token and sends a reset link", async () => {
   let saves = 0;
   let emailOptions;

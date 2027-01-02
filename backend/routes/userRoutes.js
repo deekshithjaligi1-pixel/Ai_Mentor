@@ -1,5 +1,6 @@
 // backend/routes/userRoutes.js
 import express from "express";
+import fs from "fs";
 import multer from "multer";
 import path from "path";
 import { protect, admin } from "../middleware/authMiddleware.js";
@@ -63,6 +64,37 @@ const upload = multer({
   fileFilter,
 });
 
+const hasValidImageSignature = (filePath, mimetype) => {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const header = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, header, 0, 12, 0);
+    if (bytesRead < 8) return false;
+
+    const isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+    const isPng =
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a;
+    const isWebp =
+      bytesRead >= 12 &&
+      header.toString("ascii", 0, 4) === "RIFF" &&
+      header.toString("ascii", 8, 12) === "WEBP";
+
+    if (mimetype === "image/jpeg") return isJpeg;
+    if (mimetype === "image/png") return isPng;
+    if (mimetype === "image/webp") return isWebp;
+    return false;
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
 const uploadAvatar = (req, res, next) => {
   upload.single("avatar")(req, res, (err) => {
     if (err) {
@@ -79,6 +111,17 @@ const uploadAvatar = (req, res, next) => {
       return res.status(400).json({
         success: false,
         error: { code: "BAD_REQUEST", message: err.message || "File upload error", details: [] },
+      });
+    }
+    if (req.file?.path && !hasValidImageSignature(req.file.path, req.file.mimetype)) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: "BAD_REQUEST",
+          message: "Invalid or spoofed image file content",
+          details: [],
+        },
       });
     }
     next();

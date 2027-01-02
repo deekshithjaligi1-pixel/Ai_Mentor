@@ -16,6 +16,7 @@ import {
   unhideContent,
   editReply,
   deleteReply,
+  toggleAcceptedAnswer,
 } from "../controllers/communityController.js";
 import { protect, admin } from "../middleware/authMiddleware.js";
 import validate from "../middleware/validate.js";
@@ -26,6 +27,7 @@ import {
   editReplySchema,
   reportContentSchema,
   moderateReportSchema,
+  acceptAnswerSchema,
 } from "../schemas/communitySchema.js";
 
 const router = express.Router();
@@ -66,5 +68,5 @@ router.put("/:id/reply/:replyId", protect, validate(editReplySchema), editReply)
 router.delete("/:id/reply/:replyId", protect, deleteReply);
 router.put("/:id/unhide", protect, admin, unhideContent);
 router.post("/:id/report", protect, validate(reportContentSchema), reportContent);
-
+router.put("/:id/accept-answer", protect, validate(acceptAnswerSchema), toggleAcceptedAnswer);
 export default router;

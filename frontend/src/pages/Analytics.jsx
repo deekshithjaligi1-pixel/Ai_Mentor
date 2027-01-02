@@ -58,6 +58,7 @@ const Analytics = () => {
   const [rangePreset, setRangePreset] = useState("last30");
   const [customRange, setCustomRange] = useState(null);
   const searchQuery = "";
+  const firstName = user?.name?.trim().split(/\s+/)[0] || t("analytics.learner_fallback");
 
   const statusEmojis = {
     Completed: "✅",
@@ -454,10 +455,11 @@ const Analytics = () => {
           </div>
 
           {/* Welcome Section */}
-          <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 flex-1">
-              <h1 className="text-3xl font-bold text-[#2D3436] dark:text-white">
-                {t("analytics.welcome_back_user", { name: user?.name || "Learner" })}
+              <h1 className="text-3xl font-bold break-words text-[#2D3436] dark:text-white">
+                <span aria-hidden="true">👋 </span>
+                {t("analytics.welcome_back_user", { name: firstName })}
               </h1>
               <p className="text-[#2D3436]/70 dark:text-gray-400 mt-2 text-lg">
                 {t("analytics.analytics_subtitle")}

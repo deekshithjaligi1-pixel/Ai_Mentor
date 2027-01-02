@@ -8,6 +8,7 @@ process.env.NODE_ENV = "test";
 const { default: express } = await import("express");
 const { default: User } = await import("../models/User.js");
 const { default: Notification } = await import("../models/Notification.js");
+const { authServices } = await import("../services/authExternalServices.js");
 const { default: authRoutes } = await import("../routes/auth.js");
 const { errorHandler } = await import("../middleware/errorMiddleware.js");
 
@@ -39,19 +40,39 @@ const MOCK_USERS = [
     purchasedCourses: [],
     matchPassword: async (pwd) => pwd === "CorrectPassword123!",
   },
+  {
+    id: 3,
+    firstName: "Case",
+    lastName: "User",
+    name: "Case User",
+    email: "CaseSensitive@Example.COM",
+    password: "$2a$10$FakeHashedPassword",
+    role: "student",
+    isBlocked: false,
+    isProfileComplete: true,
+    purchasedCourses: [],
+    matchPassword: async (pwd) => pwd === " PaddedPass123! ",
+    save: async () => {},
+  },
 ];
 
 const originals = {
   findOne: User.findOne,
   create: User.create,
   notificationCreate: Notification.create,
+  sendEmail: authServices.sendEmail,
 };
+
+let findOneCalls = [];
+let createCalls = [];
+let sendEmailCalls = [];
 
 let server;
 let baseUrl;
 
 before(async () => {
   User.findOne = async ({ where }) => {
+    findOneCalls.push(where.email);
     return MOCK_USERS.find((u) => u.email === where.email) ?? null;
   };
 
@@ -60,7 +81,13 @@ before(async () => {
     ...notificationData,
   });
 
+  authServices.sendEmail = async (options) => {
+    sendEmailCalls.push(options);
+    return { messageId: "mock-message-id" };
+  };
+
   User.create = async (userData) => {
+    createCalls.push(userData);
     const newUser = {
       id: MOCK_USERS.length + 1,
       ...userData,
@@ -69,6 +96,7 @@ before(async () => {
       isProfileComplete: true,
       purchasedCourses: [],
       matchPassword: async (pwd) => pwd === userData.password,
+      save: async () => {},
     };
     MOCK_USERS.push(newUser);
     return newUser;
@@ -90,6 +118,7 @@ after(async () => {
   await new Promise((resolve) => setImmediate(resolve));
   User.create = originals.create;
   Notification.create = originals.notificationCreate;
+  authServices.sendEmail = originals.sendEmail;
 });
 
 const post = (path, body) =>
@@ -163,4 +192,132 @@ test("login for a blocked user returns 403 Account suspended", async () => {
   const data = await res.json();
   assert.equal(data.error.message, "Account suspended");
   assert.equal(data.error.code, "FORBIDDEN");
+});
+
+test("register trims surrounding email whitespace, preserves case, and leaves password untouched", async () => {
+  findOneCalls = [];
+  createCalls = [];
+  const rawPassword = " Password123! ";
+  const res = await post("/api/auth/register", {
+    firstName: "Alice",
+    lastName: "Smith",
+    name: "Alice Smith",
+    email: "  Alice.Smith@Example.COM  ",
+    password: rawPassword,
+  });
+
+  assert.equal(res.status, 201);
+  const data = await res.json();
+  assert.equal(data.email, "Alice.Smith@Example.COM");
+  assert.deepEqual(findOneCalls, ["Alice.Smith@Example.COM"]);
+  assert.equal(createCalls.length, 1);
+  assert.equal(createCalls[0].email, "Alice.Smith@Example.COM");
+  assert.equal(createCalls[0].password, rawPassword);
+});
+
+test("register rejects internal whitespace in email before database lookup", async () => {
+  for (const badEmail of [
+    "student @example.com",
+    "student@ example.com",
+    "student @ example.com",
+  ]) {
+    findOneCalls = [];
+    createCalls = [];
+    const res = await post("/api/auth/register", {
+      firstName: "Bad",
+      lastName: "Email",
+      name: "Bad Email",
+      email: badEmail,
+      password: "Password123!",
+    });
+
+    assert.equal(res.status, 400);
+    const data = await res.json();
+    assert.equal(data.error.code, "VALIDATION_ERROR");
+    assert.equal(findOneCalls.length, 0);
+    assert.equal(createCalls.length, 0);
+  }
+});
+
+test("login trims surrounding email whitespace, preserves case, and does not trim password", async () => {
+  for (const emailInput of [
+    " CaseSensitive@Example.COM",
+    "CaseSensitive@Example.COM ",
+    " CaseSensitive@Example.COM ",
+  ]) {
+    findOneCalls = [];
+    const res = await post("/api/auth/login", {
+      email: emailInput,
+      password: " PaddedPass123! ",
+    });
+
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.email, "CaseSensitive@Example.COM");
+    assert.deepEqual(findOneCalls, ["CaseSensitive@Example.COM"]);
+  }
+
+  // Trimmed password must not match a password stored with surrounding spaces
+  const wrongPwdRes = await post("/api/auth/login", {
+    email: " CaseSensitive@Example.COM ",
+    password: "PaddedPass123!",
+  });
+  assert.equal(wrongPwdRes.status, 401);
+});
+
+test("login rejects internal whitespace in email before authentication", async () => {
+  for (const badEmail of [
+    "student @example.com",
+    "student@ example.com",
+    "student @ example.com",
+  ]) {
+    findOneCalls = [];
+    const res = await post("/api/auth/login", {
+      email: badEmail,
+      password: "CorrectPassword123!",
+    });
+
+    assert.equal(res.status, 400);
+    const data = await res.json();
+    assert.equal(data.error.code, "VALIDATION_ERROR");
+    assert.equal(findOneCalls.length, 0);
+  }
+});
+
+test("forgot-password trims surrounding email whitespace, preserves case, and keeps generic response", async () => {
+  process.env.FRONTEND_URL = "http://frontend.test";
+  findOneCalls = [];
+  sendEmailCalls = [];
+
+  const res = await post("/api/auth/forgot-password", {
+    email: "  CaseSensitive@Example.COM  ",
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    message: "If an account exists for this email, a reset link has been sent.",
+  });
+  assert.deepEqual(findOneCalls, ["CaseSensitive@Example.COM"]);
+  assert.equal(sendEmailCalls.length, 1);
+  assert.equal(sendEmailCalls[0].email, "CaseSensitive@Example.COM");
+});
+
+test("forgot-password rejects internal whitespace in email", async () => {
+  for (const badEmail of [
+    "student @example.com",
+    "student@ example.com",
+    "student @ example.com",
+  ]) {
+    findOneCalls = [];
+    sendEmailCalls = [];
+    const res = await post("/api/auth/forgot-password", {
+      email: badEmail,
+    });
+
+    assert.equal(res.status, 400);
+    const data = await res.json();
+    assert.equal(data.error.code, "VALIDATION_ERROR");
+    assert.equal(findOneCalls.length, 0);
+    assert.equal(sendEmailCalls.length, 0);
+  }
 });

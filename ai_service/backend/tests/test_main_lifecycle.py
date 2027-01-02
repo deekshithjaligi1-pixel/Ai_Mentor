@@ -15,10 +15,14 @@ from backend import main
 def restore_shutdown_state():
     original_state = main.job_tracker.shutting_down
 
-    try:
-        yield
-    finally:
-        main.job_tracker.shutting_down = original_state
+    with patch.object(main, "initialize_rate_limiter", new_callable=AsyncMock) as mock_initialize:
+        with patch.object(main, "close_rate_limiter", new_callable=AsyncMock) as mock_close:
+            try:
+                yield
+                mock_initialize.assert_awaited_once()
+                mock_close.assert_awaited_once()
+            finally:
+                main.job_tracker.shutting_down = original_state
 
 
 def test_rag_disabled_starts_without_database():

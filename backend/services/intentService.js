@@ -1,17 +1,15 @@
 import { detectNavigation } from "./navigationService.js";
 export const detectIntent = (message) => {
-  const text = message.toLowerCase();
-
-  // =========================
-  // INFORMATION INTENTS FIRST
-  // =========================
+  const text = message
+    .toLowerCase()
+    .trim()
+    .replace(/[.!?]+$/, "");
 
   if (
-    text.includes("enrolled course") ||
-    text.includes("my courses") ||
-    text.includes("courses enrolled") ||
-    text.includes("what courses") ||
-    text.includes("which courses")
+    /^(?:what|which) courses (?:am i enrolled in|have i enrolled in|did i enroll in)$/.test(text) ||
+    /^(?:show|list)(?: me)? my courses$/.test(text) ||
+    /^(?:what are my courses|my courses)$/.test(text) ||
+    /^list my enrolled courses$/.test(text)
   ) {
     return {
       type: "course_info",
@@ -19,17 +17,9 @@ export const detectIntent = (message) => {
   }
 
   if (
-    text.includes("my preferences") ||
-    text.includes("what are my preferences") ||
-    text.includes("show my preferences") ||
-    text.includes("explanation type") ||
-    text.includes("learning style") ||
-    text.includes("teaching pace") ||
-    text.includes("example type") ||
-    text.includes("focus area") ||
-    text.includes("learning goal") ||
-    text.includes("experience level") ||
-    text.includes("weekly commitment")
+    /^(?:(?:what is|what's) my|what are my|show(?: me)? my|tell me my|my) (?:preferences|learning goal|experience level|explanation type|learning style|teaching pace|example type|focus area|weekly commitment)$/.test(
+      text,
+    )
   ) {
     return {
       type: "preference_info",
@@ -37,10 +27,10 @@ export const detectIntent = (message) => {
   }
 
   if (
-    text.includes("theme") ||
-    text.includes("language setting") ||
-    text.includes("current language") ||
-    text.includes("my settings")
+    /^(?:(?:what is|what's) my|what are my|show(?: me)? my|tell me my|my) (?:settings|theme|language)$/.test(
+      text,
+    ) ||
+    /^(?:what is my current (?:language|theme)|what language am i using)$/.test(text)
   ) {
     return {
       type: "settings_info",
@@ -48,11 +38,8 @@ export const detectIntent = (message) => {
   }
 
   if (
-    text.includes("progress") ||
-    text.includes("how am i doing") ||
-    text.includes("completed lessons") ||
-    text.includes("learning progress") ||
-    text.includes("course progress")
+    /^(?:what is my|how is my|show my|my) (?:course )?progress$/.test(text) ||
+    /^(?:how am i doing|show my completed lessons|how many lessons have i completed)$/.test(text)
   ) {
     return {
       type: "progress_info",
@@ -60,9 +47,9 @@ export const detectIntent = (message) => {
   }
 
   if (
-    text.includes("current lesson") ||
-    text.includes("where was i") ||
-    text.includes("continue learning")
+    /^(?:what is my current lesson|current lesson|where was i|continue learning|resume learning)$/.test(
+      text,
+    )
   ) {
     return {
       type: "current_lesson",

@@ -85,7 +85,10 @@ router.post("/", protect, validate(generateFlashcardsSchema), async (req, res) =
 
     const response = await fetch(`${process.env.AI_SERVICE_URL}/generate-flashcards`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(await getAIServiceHeaders()) },
+      headers: {
+        "Content-Type": "application/json",
+        ...(await getAIServiceHeaders(undefined, req.id)),
+      },
       body: JSON.stringify({
         transcript: req.body.transcript,
         count: Number(req.body.count),

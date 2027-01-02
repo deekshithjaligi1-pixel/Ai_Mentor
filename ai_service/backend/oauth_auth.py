@@ -10,6 +10,12 @@ from jwt.exceptions import (
 )
 from starlette.responses import JSONResponse
 
+PUBLIC_PROBES = {
+    ("GET", "/"),
+    ("GET", "/health/live"),
+    ("GET", "/health/ready"),
+}
+
 
 class OAuth2Middleware:
     """Validate OAuth2 client-credentials access tokens."""
@@ -50,8 +56,8 @@ class OAuth2Middleware:
         path = scope.get("path", "")
         method = scope.get("method", "")
 
-        # Only the root health endpoint is public.
-        if path == "/" and method == "GET":
+        # Only fixed health probe endpoints are public.
+        if (method, path) in PUBLIC_PROBES:
             await self.app(scope, receive, send)
             return
 
@@ -148,5 +154,11 @@ class OAuth2Middleware:
             )
             await response(scope, receive, send)
             return
+
+        # Expose only verified client identity claims to downstream services.
+        scope.setdefault("state", {})["oauth_claims"] = {
+            "client_id": claims.get("client_id"),
+            "azp": claims.get("azp"),
+        }
 
         await self.app(scope, receive, send)

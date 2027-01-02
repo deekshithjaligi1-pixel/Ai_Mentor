@@ -1,0 +1,6 @@
+{"id":"quiz-001","workflow":"quiz","level":"beginner","input":"Create 3 multiple-choice questions on Python lists. Return JSON: {\"questions\":[{\"question\":str,\"options\":[str,str,str,str],\"answer_index\":int,\"explanation\":str}]}","check":"valid JSON, 3 questions, 4 options each, correct answers"}
+{"id":"flash-001","workflow":"flashcards","level":"beginner","input":"Create 5 flashcards on HTTP methods. Return JSON: {\"cards\":[{\"front\":str,\"back\":str}]}","check":"valid JSON, 5 cards, accurate backs"}
+{"id":"sum-001","workflow":"summary","level":"intermediate","input":"Summarize in 5 bullet points: [paste a 400-word public text here and record its URL in source]","source":"TBD","check":"covers key points, no invented facts"}
+{"id":"syl-001","workflow":"syllabus","level":"beginner","input":"Create a 4-week syllabus for 'Introduction to SQL' with weekly topics and goals.","check":"logical order, realistic scope"}
+{"id":"code-001","workflow":"code_explanation","level":"beginner","input":"Explain this code to a beginner:\n\ndef f(n):\n    return 1 if n <= 1 else n * f(n - 1)","check":"identifies recursion, base case, factorial"}
+{"id":"lesson-001","workflow":"lesson_script","level":"beginner","input":"Write a 5-minute lesson script on what an API is, with an intro, 3 key points and a short recap.","check":"accurate, structured, right length"}

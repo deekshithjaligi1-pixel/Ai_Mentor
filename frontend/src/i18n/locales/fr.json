@@ -292,7 +292,8 @@
     "from": "Du",
     "to": "Au",
     "welcome_back_user": "Bon retour, {{name}} !",
-    "analytics_subtitle": "Voici vos progrès d'apprentissage et vos tâches à venir",
+    "analytics_subtitle": "Suivez vos progrès, analysez vos performances et continuez à atteindre vos objectifs.",
+    "learner_fallback": "Apprenant",
     "vs_previous_period": "par rapport à la période précédente",
     "units": {
       "day_one": "{{count}} Jour",

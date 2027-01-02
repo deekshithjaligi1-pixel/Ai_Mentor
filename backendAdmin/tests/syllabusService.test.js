@@ -1,6 +1,7 @@
 import "../../shared/server/prime-test-token.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { encodeEvent } from "../../shared/sse.mjs";
 import {
   requestSyllabus,
   SyllabusServiceError,
@@ -11,6 +12,47 @@ process.env.AI_SERVICE_KEY = "test-service-key";
 
 const course = { title: "Biology", category: "Science" };
 const response = (payload, ok = true) => ({ ok, json: async () => payload });
+
+test("forwards syllabus previews and validates the final streamed result", async () => {
+  const data = {
+    modules: [
+      { title: "Module", lessons: [{ title: "Lesson", duration: "5 mins", type: "video" }] },
+    ],
+  };
+  const progress = [];
+  const result = await requestSyllabus(course, {
+    serviceUrl: "http://provider.test",
+    onProgress: (name, payload) => progress.push({ name, payload }),
+    fetchImpl: async (_url, options) => {
+      assert.equal(options.headers.Accept, "text/event-stream");
+      return new Response(
+        encodeEvent("delta", { text: "partial" }) +
+          encodeEvent("reset", {}) +
+          encodeEvent("done", { data }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    },
+  });
+  assert.deepEqual(result, data);
+  assert.deepEqual(progress, [
+    { name: "delta", payload: { text: "partial" } },
+    { name: "reset", payload: {} },
+  ]);
+});
+
+test("rejects a syllabus stream without a completed result", async () => {
+  await assert.rejects(
+    requestSyllabus(course, {
+      serviceUrl: "http://provider.test",
+      onProgress: () => {},
+      fetchImpl: async () =>
+        new Response(encodeEvent("delta", { text: "partial" }), {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    }),
+    (error) => error instanceof SyllabusServiceError && error.code === "INVALID_PROVIDER_RESPONSE",
+  );
+});
 
 test("requests and returns a valid syllabus", async () => {
   let request;
